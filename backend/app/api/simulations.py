@@ -136,6 +136,33 @@ def get_agent_decision(
     return detail
 
 
+@router.get("/api/simulations/{sim_id}/events")
+def get_simulation_events(
+    sim_id: str,
+    limit: int = 100,
+    manager: SimulationManager = Depends(get_manager),
+) -> list[dict[str, Any]]:
+    sim = _get_or_404(manager, sim_id)
+    return sim.engine.events_log[-max(1, limit) :]
+
+
+@router.get("/api/simulations/{sim_id}/evolution")
+def get_evolution_stats(
+    sim_id: str,
+    manager: SimulationManager = Depends(get_manager),
+) -> dict[str, Any]:
+    from app.evolution.diversity import compute_diversity_metrics
+
+    sim = _get_or_404(manager, sim_id)
+    return {
+        "tick": sim.engine.tick,
+        "total_births": sim.engine.total_births,
+        "total_deaths": sim.engine.total_deaths,
+        "diversity": compute_diversity_metrics(sim.engine.agents),
+        "history": sim.engine.evolution_history,
+    }
+
+
 @router.websocket("/ws/simulations/{sim_id}")
 async def simulation_websocket(websocket: WebSocket, sim_id: str) -> None:
     manager: SimulationManager = websocket.app.state.sim_manager

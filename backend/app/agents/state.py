@@ -34,6 +34,10 @@ class AgentView:
     group_id: int
     generation: int
     parent_id: int
+    root_lineage_id: int
+    birth_tick: int
+    offspring_count: int
+    lifetime_energy: float
     current_action: int
     last_reward: float
     contribution_ema: float
@@ -65,6 +69,11 @@ class AgentState:
         self.group_id = np.full(capacity, -1, dtype=np.int32)
         self.generation = np.zeros(capacity, dtype=np.int32)
         self.parent_id = np.full(capacity, -1, dtype=np.int64)
+        self.root_lineage_id = np.full(capacity, -1, dtype=np.int64)
+        self.birth_tick = np.zeros(capacity, dtype=np.int32)
+        self.last_repro_tick = np.zeros(capacity, dtype=np.int32)
+        self.offspring_count = np.zeros(capacity, dtype=np.int32)
+        self.lifetime_energy = np.zeros(capacity, dtype=np.float64)
         self.current_action = np.zeros(capacity, dtype=np.int8)
         self.last_reward = np.zeros(capacity, dtype=np.float64)
         self.contribution_ema = np.zeros(capacity, dtype=np.float64)
@@ -86,7 +95,9 @@ class AgentState:
             weight_count=weight_count,
         )
         n = pop_config.initial
-        state.id[:n] = np.arange(n, dtype=np.int64)
+        initial_ids = np.arange(n, dtype=np.int64)
+        state.id[:n] = initial_ids
+        state.root_lineage_id[:n] = initial_ids
         state.next_agent_id = n
         state.alive[:n] = True
         state.position[:n] = rng.uniform(0.0, world_size, size=(n, dimensions))
@@ -146,6 +157,10 @@ class AgentState:
             group_id=int(self.group_id[slot]),
             generation=int(self.generation[slot]),
             parent_id=int(self.parent_id[slot]),
+            root_lineage_id=int(self.root_lineage_id[slot]),
+            birth_tick=int(self.birth_tick[slot]),
+            offspring_count=int(self.offspring_count[slot]),
+            lifetime_energy=float(self.lifetime_energy[slot]),
             current_action=int(self.current_action[slot]),
             last_reward=float(self.last_reward[slot]),
             contribution_ema=float(self.contribution_ema[slot]),
