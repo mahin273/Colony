@@ -106,6 +106,7 @@ def test_heavy_node_requires_k_agents_and_routes_pool_tax() -> None:
             pool_tax=0.2,
             heavy_effort_required=6.0,
             heavy_yield_per_claim=90.0,
+            territory_enabled=False,
         ),
     )
     engine = SimulationEngine(cfg)
