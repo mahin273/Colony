@@ -8,14 +8,15 @@ import numpy as np
 from app.agents.actions import ACTION_NAMES, ActionType
 from app.agents.decision import DecisionBreakdown, decide_actions
 from app.agents.instincts import InstinctOutput, evaluate_instincts
-from app.agents.memory import AgentMemory
+from app.agents.memory import FOOD_SLOTS, HISTORY_SLOTS, REL_SLOTS, AgentMemory
 from app.agents.observations import build_observations, observation_dim
-from app.agents.state import AgentState
+from app.agents.state import BEHAVIOR_GENE_NAMES, AgentState
 from app.core.config import SimulationConfig
+from app.core.events import HighlightDetector
 from app.core.random import RNGStreams
 from app.evolution.diversity import compute_diversity_metrics
 from app.evolution.reproduction import resolve_continuous_reproduction
-from app.neural.network import compute_param_count
+from app.neural.network import NeuralNetwork, compute_param_count
 from app.simulation.environment import EnvironmentManager
 from app.simulation.pheromone import PheromoneGrid
 from app.simulation.world import ResourceType, World
@@ -96,10 +97,22 @@ class SimulationEngine:
         self.total_group_dissolutions: int = 0
         self.total_heavy_claims: int = 0
         self.events_log: list[dict[str, Any]] = []
+        self.interventions_log: list[dict[str, Any]] = []
+        self.highlights: list[dict[str, Any]] = []
+        self.highlight_detector = HighlightDetector()
         self.evolution_history: list[dict[str, Any]] = []
+        self._tick_events_start_idx: int = 0
+
+        if weight_count > 0:
+            proj_rng = np.random.default_rng(9001)
+            q, _ = np.linalg.qr(proj_rng.normal(0.0, 1.0, size=(weight_count, 2)))
+            self._hue_basis = q.astype(np.float64)
+        else:
+            self._hue_basis = np.empty((0, 2), dtype=np.float64)
 
     def step(self) -> dict[str, Any]:
         """Advance the simulation by exactly one deterministic tick."""
+        self._tick_events_start_idx = len(self.events_log)
         env_evt = self.environment.step(self.tick, self.world, self.rng.events)
         if env_evt is not None:
             self._append_event(env_evt["event_type"], env_evt["metadata"])
@@ -214,11 +227,34 @@ class SimulationEngine:
 
         self.tick += 1
         current_metrics = self.metrics()
+        groups_list = [
+            grp.to_dict(self.agents, self.config.social.theta_expel)
+            for grp in self.group_manager.groups.values()
+        ]
+        alive_now_slots = np.flatnonzero(self.agents.alive)
+        agent_lineages = {
+            int(self.agents.id[s]): int(self.agents.root_lineage_id[s])
+            for s in alive_now_slots.tolist()
+        }
+        tick_evts = self.events_log[self._tick_events_start_idx :]
+        new_highlights = self.highlight_detector.evaluate(
+            tick=self.tick,
+            metrics=current_metrics,
+            groups=groups_list,
+            tick_events=tick_evts,
+            agent_lineages=agent_lineages,
+        )
+        if new_highlights:
+            self.highlights.extend(new_highlights)
+            if len(self.highlights) > 200:
+                self.highlights = self.highlights[-100:]
+
         if self.tick % self.config.evolution.stats_interval == 0:
             self.evolution_history.append(
                 {
                     "tick": self.tick,
                     "alive_count": current_metrics["alive_count"],
+                    "mean_energy": current_metrics["mean_energy"],
                     "total_births": self.total_births,
                     "total_deaths": self.total_deaths,
                     "group_count": current_metrics["group_count"],
@@ -589,6 +625,162 @@ class SimulationEngine:
             "pheromone_gate": float(breakdown.pheromone_gate[r]),
         }
 
+    def agent_full_detail(self, agent_id: int) -> dict[str, Any] | None:
+        slot = self.agents.slot_of_id(agent_id)
+        if slot is None:
+            return None
+        v = self.agents.view(slot)
+        dims = self.world.dimensions
+        genes = {
+            name: round(float(self.agents.genes_behavior[slot, idx]), 4)
+            for idx, name in enumerate(BEHAVIOR_GENE_NAMES)
+        }
+
+        food_mem = []
+        for i in range(FOOD_SLOTS):
+            row = self.memory.food[slot, i]
+            if row[dims + 1] >= 0.0:
+                food_mem.append(
+                    {
+                        "pos": [round(float(x), 1) for x in row[:dims]],
+                        "est_quantity": round(float(row[dims]), 2),
+                        "last_seen_tick": int(row[dims + 1]),
+                    }
+                )
+
+        rels = []
+        for i in range(REL_SLOTS):
+            row = self.memory.relationships[slot, i]
+            if row[0] >= 0.0:
+                rels.append(
+                    {
+                        "other_id": int(row[0]),
+                        "trust": round(float(row[1]), 4),
+                        "interaction_count": int(row[2]),
+                        "last_tick": int(row[3]),
+                    }
+                )
+
+        history = []
+        ptr = int(self.memory.history_ptr[slot])
+        for offset in range(HISTORY_SLOTS):
+            idx = (ptr - 1 - offset) % HISTORY_SLOTS
+            act_i = int(self.memory.action_history[slot, idx, 0])
+            rew = float(self.memory.action_history[slot, idx, 1])
+            history.append(
+                {
+                    "action": act_i,
+                    "action_name": ACTION_NAMES[act_i] if 0 <= act_i < len(ACTION_NAMES) else str(act_i),
+                    "reward": round(rew, 3),
+                }
+            )
+
+        return {
+            "id": v.id,
+            "alive": v.alive,
+            "position": [round(float(x), 3) for x in v.position],
+            "velocity": [round(float(x), 3) for x in v.velocity],
+            "energy": round(v.energy, 3),
+            "age": v.age,
+            "health": round(v.health, 3),
+            "group_id": v.group_id,
+            "generation": v.generation,
+            "parent_id": v.parent_id,
+            "root_lineage_id": v.root_lineage_id,
+            "offspring_count": v.offspring_count,
+            "lifetime_energy": round(v.lifetime_energy, 3),
+            "contribution_ema": round(v.contribution_ema, 4),
+            "current_action": v.current_action,
+            "action_name": ACTION_NAMES[v.current_action],
+            "genes": genes,
+            "food_memory": food_mem,
+            "relationships": rels,
+            "action_history": history,
+            "decision_breakdown": self.agent_decision_detail(agent_id),
+        }
+
+    def agent_neural_detail(self, agent_id: int) -> dict[str, Any] | None:
+        slot = self.agents.slot_of_id(agent_id)
+        if slot is None:
+            return None
+        obs_dim = observation_dim(self.world.dimensions)
+        if self.agents.weight_count == 0:
+            return {
+                "agent_id": agent_id,
+                "enabled": False,
+                "layer_sizes": [obs_dim],
+                "activations": [],
+                "layer_stats": [],
+            }
+
+        obs_all, _ = build_observations(
+            agents=self.agents,
+            memory=self.memory,
+            resources=self.world.resources,
+            pheromone=self.pheromone,
+            world_size=self.world.size,
+            world_cfg=self.config.world,
+            pop_cfg=self.config.population,
+            tick=self.tick,
+            update_memory=False,
+            group_manager=self.group_manager,
+        )
+        alive_slots = np.flatnonzero(self.agents.alive)
+        matches = np.flatnonzero(alive_slots == slot)
+        x_in = (
+            obs_all[int(matches[0])]
+            if matches.size > 0
+            else np.zeros(obs_dim, dtype=np.float64)
+        )
+
+        layer_sizes = (obs_dim, *self.config.decision.hidden_layers, 12)
+        net = NeuralNetwork(
+            layer_sizes=layer_sizes,
+            activations=("tanh", "tanh", "tanh"),
+            seed=0,
+        )
+        net.load_flat_params(self.agents.weights[slot].astype(np.float64))
+
+        activations: list[list[float]] = [[round(float(v), 4) for v in x_in]]
+        layer_stats: list[dict[str, Any]] = []
+        h = x_in[None, :]
+        for idx, layer in enumerate(net.layers):
+            h = layer.forward(h)
+            activations.append([round(float(v), 4) for v in h[0]])
+            w = layer.weights
+            layer_stats.append(
+                {
+                    "layer_index": idx,
+                    "shape": [int(w.shape[0]), int(w.shape[1])],
+                    "min": round(float(np.min(w)), 4),
+                    "max": round(float(np.max(w)), 4),
+                    "mean": round(float(np.mean(w)), 4),
+                    "std": round(float(np.std(w)), 4),
+                    "weights": np.round(w, 3).tolist(),
+                }
+            )
+
+        return {
+            "agent_id": agent_id,
+            "enabled": True,
+            "layer_sizes": list(layer_sizes),
+            "activations": activations,
+            "layer_stats": layer_stats,
+        }
+
+    def _lineage_hues(self, alive_slots: np.ndarray) -> np.ndarray:
+        if alive_slots.size == 0:
+            return np.empty(0, dtype=np.float64)
+        if self.agents.weight_count > 0 and self._hue_basis.size > 0:
+            w = self.agents.weights[alive_slots].astype(np.float64)
+            # Combine deterministic 2D weight projection with root lineage offset so both ancestry and drift show clearly.
+            proj = w @ self._hue_basis
+            angles = np.arctan2(proj[:, 1], proj[:, 0])
+            weight_hue = (angles / (2.0 * np.pi)) % 1.0
+            lineage_base = (self.agents.root_lineage_id[alive_slots] * 0.61803398875) % 1.0
+            return (0.35 * weight_hue + 0.65 * lineage_base) % 1.0
+        return (self.agents.root_lineage_id[alive_slots] * 0.61803398875) % 1.0
+
     def metrics(self) -> dict[str, Any]:
         alive_mask = self.agents.alive
         alive_count = int(np.count_nonzero(alive_mask))
@@ -640,9 +832,10 @@ class SimulationEngine:
         return np.round(normalized * 65535.0).astype(np.uint16)
 
     def snapshot(self, sim_id: str = "local", status: str = "idle") -> dict[str, Any]:
-        """Build compact snapshot payload with uint16 quantized coordinates."""
+        """Build compact snapshot payload with uint16 quantized coordinates and layer overlays."""
         alive_slots = np.flatnonzero(self.agents.alive)
         q_agents = self.quantize_positions(self.agents.position[alive_slots])
+        hues = self._lineage_hues(alive_slots)
 
         agents_payload = [
             {
@@ -653,6 +846,7 @@ class SimulationEngine:
                 "group_id": int(self.agents.group_id[slot]),
                 "generation": int(self.agents.generation[slot]),
                 "lineage_id": int(self.agents.root_lineage_id[slot]),
+                "hue": round(float(hues[i]), 3),
             }
             for i, slot in enumerate(alive_slots.tolist())
         ]
@@ -676,6 +870,64 @@ class SimulationEngine:
             for grp in self.group_manager.groups.values()
         ]
 
+        obstacles_payload = []
+        if self.environment.obstacles:
+            obs_coords = np.vstack([o.center for o in self.environment.obstacles])
+            q_obs = self.quantize_positions(obs_coords)
+            for i, obs in enumerate(self.environment.obstacles):
+                obstacles_payload.append(
+                    {
+                        "id": obs.id,
+                        "kind": obs.kind,
+                        "pos": q_obs[i].tolist(),
+                        "radius": round(float(obs.radius), 2),
+                    }
+                )
+
+        pheromones_payload = []
+        if self.config.world.pheromone_enabled:
+            active_cells = np.argwhere(self.pheromone.grid > 0.02)
+            if active_cells.shape[0] > 0:
+                vals = self.pheromone.grid[tuple(active_cells.T)]
+                if vals.size > 200:
+                    top_idx = np.argsort(vals)[-200:]
+                    active_cells = active_cells[top_idx]
+                    vals = vals[top_idx]
+                cell_sz = self.pheromone.cell_size
+                centers = (active_cells.astype(np.float64) + 0.5) * cell_sz
+                centers = np.minimum(centers, self.world.size)
+                q_pher = self.quantize_positions(centers)
+                for i in range(vals.size):
+                    pheromones_payload.append(
+                        {
+                            "pos": q_pher[i].tolist(),
+                            "intensity": round(float(vals[i]), 3),
+                        }
+                    )
+
+        territories_payload = []
+        if self.config.social.territory_enabled and self.territory.group_grids:
+            gids = list(self.territory.group_grids.keys())
+            stacked = np.stack([self.territory.group_grids[g] for g in gids], axis=0)
+            max_vals = np.max(stacked, axis=0)
+            dom_idx = np.argmax(stacked, axis=0)
+            active_t = np.argwhere(max_vals > 0.25)
+            if active_t.shape[0] > 0:
+                t_cell = self.territory.cell_size
+                t_centers = (active_t.astype(np.float64) + 0.5) * t_cell
+                t_centers = np.minimum(t_centers, self.world.size)
+                q_terr = self.quantize_positions(t_centers)
+                for i, cell in enumerate(active_t.tolist()):
+                    idx_tuple = tuple(cell)
+                    gid = gids[int(dom_idx[idx_tuple])]
+                    territories_payload.append(
+                        {
+                            "pos": q_terr[i].tolist(),
+                            "group_id": int(gid),
+                            "strength": round(float(max_vals[idx_tuple]), 3),
+                        }
+                    )
+
         return {
             "type": "simulation_snapshot",
             "simulation_id": sim_id,
@@ -686,6 +938,12 @@ class SimulationEngine:
             "agents": agents_payload,
             "resources": resources_payload,
             "groups": groups_payload,
+            "obstacles": obstacles_payload,
+            "pheromones": pheromones_payload,
+            "territories": territories_payload,
+            "events": self.events_log[-30:],
+            "highlights": self.highlights[-20:],
+            "history": self.evolution_history[-60:],
             "metrics": self.metrics(),
         }
 
