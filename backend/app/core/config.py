@@ -117,6 +117,29 @@ class EvolutionConfig(BaseModel):
     stats_interval: int = Field(default=50, ge=1)
 
 
+class SocialConfig(BaseModel):
+    """Voluntary group formation, shared pool, free-rider, and heavy-node parameters."""
+
+    group_formation: bool = True
+    membership_cost: float = Field(default=0.02, ge=0.0)
+    pool_tax: float = Field(default=0.10, ge=0.0, le=1.0)
+    expulsion: bool = True
+    membership_policy: Literal["open", "trust_threshold"] = "trust_threshold"
+    trust_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
+    interaction_radius: float = Field(default=80.0, gt=0.0)
+    theta_expel: float = Field(default=-0.5)
+    t_expel: int = Field(default=40, ge=1)
+    withdrawal_threshold: float = Field(default=35.0, ge=0.0)
+    withdrawal_cap: float = Field(default=12.0, gt=0.0)
+    withdrawal_floor_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
+    share_amount: float = Field(default=8.0, gt=0.0)
+    ema_alpha: float = Field(default=0.15, gt=0.0, le=1.0)
+    k_opt: int = Field(default=4, ge=1)
+    overcrowd_rho: float = Field(default=0.25, ge=0.0)
+    heavy_effort_required: float = Field(default=12.0, gt=0.0)
+    heavy_yield_per_claim: float = Field(default=90.0, gt=0.0)
+
+
 class SimulationConfig(BaseModel):
     """Top-level configuration for a deterministic simulation run."""
 
@@ -124,10 +147,11 @@ class SimulationConfig(BaseModel):
     seed: int = 12345
     tick_rate: float = Field(default=20.0, gt=0.0, le=200.0)
     snapshot_interval: int = Field(default=1, ge=1)
-    engine_version: str = "0.3.0"
+    engine_version: str = "0.4.0"
     obs_version: str = "obs_v2"
     network_version: str = "mlp_38_32_16_12_v1"
     world: WorldConfig = Field(default_factory=WorldConfig)
     population: PopulationConfig = Field(default_factory=PopulationConfig)
     decision: DecisionConfig = Field(default_factory=DecisionConfig)
     evolution: EvolutionConfig = Field(default_factory=EvolutionConfig)
+    social: SocialConfig = Field(default_factory=SocialConfig)

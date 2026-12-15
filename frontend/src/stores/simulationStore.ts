@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  GroupSummary,
   LayerVisibility,
   SimulationMetrics,
   SimulationSnapshot,
@@ -18,6 +19,7 @@ interface SimulationStore {
   worldSize: [number, number, number];
   agents: WorldAgent[];
   resources: WorldResource[];
+  groups: GroupSummary[];
   metrics: SimulationMetrics;
   layers: LayerVisibility;
   zSliceHeight: number;
@@ -61,6 +63,7 @@ function applySnapshot(snap: SimulationSnapshot): {
   worldSize: [number, number, number];
   agents: WorldAgent[];
   resources: WorldResource[];
+  groups: GroupSummary[];
   metrics: SimulationMetrics;
   status: "idle" | "running" | "paused";
 } {
@@ -96,6 +99,7 @@ function applySnapshot(snap: SimulationSnapshot): {
     worldSize,
     agents,
     resources,
+    groups: snap.groups ?? [],
     metrics: snap.metrics,
     status: snap.status,
   };
@@ -125,6 +129,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   worldSize: [1000, 1000, 300],
   agents: [],
   resources: [],
+  groups: [],
   metrics: DEFAULT_METRICS,
   layers: {
     agents: true,

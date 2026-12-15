@@ -103,8 +103,8 @@ def decide_actions(
 
     if arm in ("pure_nn", "pure_nn_bc"):
         final_scores = modulation.copy()
-        # Allow all non-group movement/rest actions in pure NN arms.
-        effective_legality = np.zeros_like(legality)
+        # Allow executable movement/rest and legal social actions in pure NN arms.
+        effective_legality = legality.copy()
         effective_legality[:, [0, 1, 2, 4, 8]] = True
     elif arm == "instincts_only":
         final_scores = base.copy()

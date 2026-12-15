@@ -16,6 +16,26 @@ export interface QuantizedResource {
   progress: number;
 }
 
+export interface GroupSummary {
+  id: number;
+  creation_tick: number;
+  member_ids: number[];
+  member_count: number;
+  centroid: number[];
+  shared_pool: number;
+  cohesion: number;
+  stability: number;
+  reputation: number;
+  membership_policy: string;
+  historical_performance: number;
+  join_count: number;
+  leave_count: number;
+  expel_count: number;
+  heavy_wins: number;
+  cheater_ratio: number;
+  mean_contribution_ema: number;
+}
+
 export interface SimulationMetrics {
   tick: number;
   alive_count: number;
@@ -23,6 +43,15 @@ export interface SimulationMetrics {
   total_resource: number;
   harvested_tick: number;
   cumulative_harvested: number;
+  total_births?: number;
+  total_deaths?: number;
+  max_generation?: number;
+  distinct_lineages?: number;
+  group_count?: number;
+  grouped_agents?: number;
+  independent_agents?: number;
+  mean_group_size?: number;
+  cheater_ratio?: number;
 }
 
 export interface SimulationSnapshot {
@@ -34,6 +63,7 @@ export interface SimulationSnapshot {
   world_size: number[];
   agents: QuantizedAgent[];
   resources: QuantizedResource[];
+  groups?: GroupSummary[];
   metrics: SimulationMetrics;
 }
 

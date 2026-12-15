@@ -20,6 +20,15 @@ Per Section 1.2 of the Technical Design Document, every programmed mechanic in `
 | `E3` | **Death condition:** Agents with `energy <= 0`, `health <= 0`, or `age > max_age` transition to dead (`alive = False`). | `population.death_enabled` |
 | `E4` | **Continuous reproduction & mutation:** Alive agents meeting `energy >= repro_threshold`, `age >= min_repro_age`, cooldown, and `population < max` spawn nearby offspring with mutated weights and genes. | `evolution.enabled`, `evolution.mode`, `evolution.sexual_reproduction` |
 
+## Social & Cooperative Resource Rules
+
+| ID | Description | Ablation / Config Flag |
+|---|---|---|
+| `S1` | **Voluntary group lifecycle:** Independent agents may found or join a nearby group under `membership_policy` (`open` or `trust_threshold`), or leave via `LEAVE_GROUP`. Groups below 2 members dissolve. | `social.group_formation`, `social.membership_policy` |
+| `S2` | **Membership cost & pool tax:** Grouped agents pay per-tick `membership_cost` and route `pool_tax` of harvests into `shared_pool`. | `social.membership_cost`, `social.pool_tax` |
+| `S3` | **Free-rider withdrawal & expulsion:** Pool withdrawal cap scales with `contribution_ema / group_mean_contribution` (with survival floor). Members below `theta_expel` for `t_expel` ticks are expelled. | `social.expulsion`, `social.theta_expel`, `social.t_expel` |
+| `S4` | **Cooperative heavy nodes:** Heavy nodes require `k_req` agents present to accumulate effort (penalized by overcrowding beyond `k_opt`) and split yields upon reaching `effort_required`. | `world.heavy_k_req`, `social.k_opt`, `social.overcrowd_rho` |
+
 ## Instinct Rules (`decision.instincts_enabled`)
 
 | ID | Description | Ablation / Config Flag |

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { ControlBar } from "./components/ControlBar";
+import { GroupInspector } from "./components/GroupInspector";
 import { useSimulationStore } from "./stores/simulationStore";
 import { ProjectionPanels } from "./visualization/ProjectionPanels";
 import { WorldScene } from "./visualization/WorldScene";
@@ -38,6 +39,7 @@ export function App() {
 
         <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto border-l border-slate-800 bg-slate-900/50 p-3">
           <ProjectionPanels />
+          <GroupInspector />
 
           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
             <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">

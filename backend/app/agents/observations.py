@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -9,6 +10,9 @@ from app.agents.state import AgentState
 from app.core.config import PopulationConfig, WorldConfig
 from app.simulation.pheromone import PheromoneGrid
 from app.simulation.world import ResourceNodes, ResourceType
+
+if TYPE_CHECKING:
+    from app.social.groups import GroupManager
 
 OBS_DIM_3D = 38  # obs_v2
 OBS_DIM_2D = 32  # obs_v1
@@ -43,6 +47,7 @@ def build_observations(
     pop_cfg: PopulationConfig,
     tick: int,
     update_memory: bool = True,
+    group_manager: "GroupManager | None" = None,
 ) -> tuple[np.ndarray, PerceptionCache]:
     """Build `obs_v2` (38-dim in 3D) or `obs_v1` (32-dim in 2D) observation matrix."""
     dims = world_cfg.dimensions
@@ -186,11 +191,17 @@ def build_observations(
             obs[i, col + dims + 1] = heavy_in_view
     col += dims + 2
 
-    # 4. Group features (3) — wired for Phase 4 groups
+    # 4. Group features (3): in_group, group size (normalized), pool ratio
     in_group = (group_ids >= 0).astype(np.float64)
     obs[:, col] = in_group
-    obs[:, col + 1] = 0.0
-    obs[:, col + 2] = 0.0
+    if group_manager is not None and group_manager.groups:
+        for i in range(n_alive):
+            gid = int(group_ids[i])
+            if gid >= 0:
+                grp = group_manager.groups.get(gid)
+                if grp is not None:
+                    obs[i, col + 1] = min(1.0, len(grp.member_slots) / 20.0)
+                    obs[i, col + 2] = min(1.0, grp.shared_pool / 500.0)
     col += 3
 
     # 5. Food memory (4 in 3D, 3 in 2D)
