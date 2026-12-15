@@ -10,6 +10,7 @@ from app.agents.state import AgentState
 from app.core.config import PopulationConfig, SocialConfig, WorldConfig
 from app.social.free_rider import update_contribution_ema
 from app.social.groups import GroupManager
+from app.social.territory import TerritoryInfluenceMap
 from app.social.trust import adjust_mutual_trust
 from app.simulation.world import ResourceType, World
 
@@ -36,6 +37,7 @@ class HeavyNodeContestTracker:
         social_cfg: SocialConfig,
         pop_cfg: PopulationConfig,
         tick: int,
+        territory: TerritoryInfluenceMap | None = None,
     ) -> tuple[float, list[dict[str, Any]]]:
         res = world.resources
         heavy_indices = np.flatnonzero(
@@ -98,12 +100,20 @@ class HeavyNodeContestTracker:
 
             if best_effort >= eff_req and best_party in parties:
                 winners = parties[best_party]
-                claim_amount = min(
+                base_claim = min(
                     float(res.quantity[ridx]), social_cfg.heavy_yield_per_claim
                 )
-                res.quantity[ridx] -= claim_amount
+                res.quantity[ridx] -= base_claim
                 res.progress[ridx] = 0.0
                 effort_map.clear()
+
+                bonus_mult = 1.0
+                if territory is not None and social_cfg.territory_enabled and best_party >= 0:
+                    bonus_mult = territory.harvest_bonus_multiplier(
+                        res.positions[ridx], best_party
+                    )
+                    territory.record_harvest(res.positions[ridx], best_party, amount=1.2)
+                claim_amount = base_claim * bonus_mult
                 total_claimed_yield += claim_amount
 
                 per_agent_gross = claim_amount / float(len(winners))

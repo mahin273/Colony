@@ -16,11 +16,13 @@ from app.core.random import RNGStreams
 from app.evolution.diversity import compute_diversity_metrics
 from app.evolution.reproduction import resolve_continuous_reproduction
 from app.neural.network import compute_param_count
+from app.simulation.environment import EnvironmentManager
 from app.simulation.pheromone import PheromoneGrid
 from app.simulation.world import ResourceType, World
 from app.social.competition import HeavyNodeContestTracker
 from app.social.free_rider import compute_cheater_metrics
 from app.social.groups import GroupManager
+from app.social.territory import TerritoryInfluenceMap
 from app.social.trust import decay_relationships
 
 
@@ -70,6 +72,13 @@ class SimulationEngine:
         self.heavy_tracker = HeavyNodeContestTracker(
             heavy_effort_required=self.config.social.heavy_effort_required
         )
+        self.environment = EnvironmentManager(self.config.environment, self.world)
+        self.territory = TerritoryInfluenceMap(
+            self.world.size,
+            cell_size=self.config.social.territory_cell_size,
+            decay=self.config.social.territory_decay,
+            max_bonus=self.config.social.territory_bonus_max,
+        )
 
         self.ticks_since_food = np.zeros(self.config.population.max, dtype=np.int32)
         self.explore_targets = np.zeros(
@@ -83,14 +92,23 @@ class SimulationEngine:
         self.cumulative_harvested: float = 0.0
         self.total_births: int = 0
         self.total_deaths: int = 0
+        self.total_group_formations: int = 0
+        self.total_group_dissolutions: int = 0
+        self.total_heavy_claims: int = 0
         self.events_log: list[dict[str, Any]] = []
         self.evolution_history: list[dict[str, Any]] = []
 
     def step(self) -> dict[str, Any]:
         """Advance the simulation by exactly one deterministic tick."""
+        env_evt = self.environment.step(self.tick, self.world, self.rng.events)
+        if env_evt is not None:
+            self._append_event(env_evt["event_type"], env_evt["metadata"])
+
         self.world.regenerate_resources()
         if self.config.world.pheromone_enabled:
             self.pheromone.step()
+        if self.config.social.territory_enabled:
+            self.territory.step(set(self.group_manager.groups.keys()))
         self.world.rebuild_resource_index()
         self.world.agent_index.rebuild(self.agents.position, active_mask=self.agents.alive)
 
@@ -151,8 +169,10 @@ class SimulationEngine:
                 social_cfg=self.config.social,
                 pop_cfg=self.config.population,
                 tick=self.tick,
+                territory=self.territory,
             )
             for evt in heavy_events:
+                self.total_heavy_claims += 1
                 self._append_event(evt["event_type"], evt["metadata"])
 
             self.last_harvested_total = solo_harvest + heavy_harvest
@@ -179,7 +199,14 @@ class SimulationEngine:
             for evt in self.group_manager.dissolve_undersized_groups(
                 self.agents, self.tick
             ):
+                self.total_group_dissolutions += 1
                 self._append_event(evt["event_type"], evt["metadata"])
+            if self.config.social.territory_enabled and self.group_manager.groups:
+                alive_now = np.flatnonzero(self.agents.alive)
+                self.territory.record_occupancy(
+                    self.agents.position[alive_now],
+                    self.agents.group_id[alive_now],
+                )
             self.group_manager.update_derived_stats(self.agents, self.memory)
         else:
             self.last_harvested_total = 0.0
@@ -226,6 +253,8 @@ class SimulationEngine:
             self.tick,
             self.rng.tiebreak,
         ):
+            if evt["event_type"] == "group_created":
+                self.total_group_formations += 1
             self._append_event(evt["event_type"], evt["metadata"])
 
         self.group_manager.process_pool_interactions(
@@ -247,6 +276,7 @@ class SimulationEngine:
         for evt in self.group_manager.dissolve_undersized_groups(
             self.agents, self.tick
         ):
+            self.total_group_dissolutions += 1
             self._append_event(evt["event_type"], evt["metadata"])
 
         self.group_manager.share_food_memory(
@@ -352,6 +382,9 @@ class SimulationEngine:
         self.world.reflect_boundaries(
             self.agents.position, self.agents.velocity, alive_mask
         )
+        self.environment.resolve_obstacle_collisions(
+            self.agents.position, self.agents.velocity, alive_mask
+        )
         delta = self.agents.position[alive_mask] - prev_pos
 
         if self.world.dimensions == 3:
@@ -415,8 +448,15 @@ class SimulationEngine:
                 res.quantity[ridx] -= amount
                 gid = int(self.agents.group_id[slot])
                 grp = self.group_manager.groups.get(gid) if gid >= 0 else None
-                tax = amount * self.config.social.pool_tax if grp is not None else 0.0
-                net = amount - tax
+                bonus_mult = 1.0
+                if grp is not None and self.config.social.territory_enabled:
+                    bonus_mult = self.territory.harvest_bonus_multiplier(
+                        res.positions[ridx], gid
+                    )
+                    self.territory.record_harvest(res.positions[ridx], gid)
+                credited_total = amount * bonus_mult
+                tax = credited_total * self.config.social.pool_tax if grp is not None else 0.0
+                net = credited_total - tax
                 self.agents.energy[slot] += net
                 self.agents.lifetime_energy[slot] += net
                 self.agents.last_reward[slot] += net
@@ -427,9 +467,9 @@ class SimulationEngine:
                     update_contribution_ema(
                         self.agents, slot, tax, alpha=self.config.social.ema_alpha
                     )
-                    grp.historical_performance += amount
+                    grp.historical_performance += credited_total
                 self.ticks_since_food[slot] = 0
-                total_harvested += amount
+                total_harvested += credited_total
 
         return total_harvested
 
@@ -587,6 +627,9 @@ class SimulationEngine:
             "independent_agents": max(0, alive_count - grouped_count),
             "mean_group_size": round(mean_group_size, 3),
             "cheater_ratio": round(cheater_info["cheater_ratio"], 4),
+            "total_group_formations": self.total_group_formations,
+            "total_group_dissolutions": self.total_group_dissolutions,
+            "total_heavy_claims": self.total_heavy_claims,
         }
 
     def quantize_positions(self, coords: np.ndarray) -> np.ndarray:

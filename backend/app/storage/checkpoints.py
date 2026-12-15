@@ -25,12 +25,29 @@ def save_checkpoint(engine: "SimulationEngine", path: str | Path) -> Path:
         "cumulative_harvested": engine.cumulative_harvested,
         "total_births": engine.total_births,
         "total_deaths": engine.total_deaths,
+        "total_group_formations": engine.total_group_formations,
+        "total_group_dissolutions": engine.total_group_dissolutions,
+        "total_heavy_claims": engine.total_heavy_claims,
         "next_group_id": engine.group_manager.next_group_id,
+        "obstacles": [
+            {
+                "id": obs.id,
+                "kind": obs.kind,
+                "center": obs.center.tolist(),
+                "radius": obs.radius,
+            }
+            for obs in engine.environment.obstacles
+        ],
+        "territory_grids": {
+            str(gid): grid.tolist()
+            for gid, grid in engine.territory.group_grids.items()
+        },
         "groups": [
             {
                 "id": g.id,
                 "creation_tick": g.creation_tick,
                 "dimensions": g.dimensions,
+                "member_slots": g.member_slots,
                 "shared_pool": g.shared_pool,
                 "centroid": g.centroid.tolist(),
                 "cohesion": g.cohesion,
@@ -120,6 +137,9 @@ def load_checkpoint(path: str | Path) -> "SimulationEngine":
         engine.cumulative_harvested = float(meta["cumulative_harvested"])
         engine.total_births = int(meta["total_births"])
         engine.total_deaths = int(meta["total_deaths"])
+        engine.total_group_formations = int(meta.get("total_group_formations", 0))
+        engine.total_group_dissolutions = int(meta.get("total_group_dissolutions", 0))
+        engine.total_heavy_claims = int(meta.get("total_heavy_claims", 0))
 
         rng_states = meta["rng_states"]
         engine.rng.world.bit_generator.state = rng_states["world"]
@@ -182,6 +202,7 @@ def load_checkpoint(path: str | Path) -> "SimulationEngine":
                 id=int(g_raw["id"]),
                 creation_tick=int(g_raw["creation_tick"]),
                 dimensions=int(g_raw["dimensions"]),
+                member_slots=[int(s) for s in g_raw.get("member_slots", [])],
                 shared_pool=float(g_raw["shared_pool"]),
                 centroid=np.asarray(g_raw["centroid"], dtype=np.float64),
                 cohesion=float(g_raw["cohesion"]),
@@ -195,13 +216,32 @@ def load_checkpoint(path: str | Path) -> "SimulationEngine":
                 heavy_wins=int(g_raw["heavy_wins"]),
             )
             engine.group_manager.groups[grp.id] = grp
-        engine.group_manager.sync_members_from_agents(engine.agents)
+        if not all("member_slots" in g_raw for g_raw in meta.get("groups", [])):
+            engine.group_manager.sync_members_from_agents(engine.agents)
 
         engine.heavy_tracker.party_effort.clear()
         for node_str, pmap in meta.get("party_effort", {}).items():
             engine.heavy_tracker.party_effort[int(node_str)] = {
                 int(pid_str): float(val) for pid_str, val in pmap.items()
             }
+
+        from app.simulation.environment import Obstacle
+
+        engine.environment.obstacles.clear()
+        for obs_raw in meta.get("obstacles", []):
+            engine.environment.obstacles.append(
+                Obstacle(
+                    id=int(obs_raw["id"]),
+                    kind=str(obs_raw["kind"]),
+                    center=np.asarray(obs_raw["center"], dtype=np.float64),
+                    radius=float(obs_raw["radius"]),
+                )
+            )
+        engine.territory.group_grids.clear()
+        for gid_str, grid_raw in meta.get("territory_grids", {}).items():
+            engine.territory.group_grids[int(gid_str)] = np.asarray(
+                grid_raw, dtype=np.float64
+            )
 
     engine.world.rebuild_resource_index()
     engine.world.agent_index.rebuild(engine.agents.position, active_mask=engine.agents.alive)

@@ -138,6 +138,19 @@ class SocialConfig(BaseModel):
     overcrowd_rho: float = Field(default=0.25, ge=0.0)
     heavy_effort_required: float = Field(default=12.0, gt=0.0)
     heavy_yield_per_claim: float = Field(default=90.0, gt=0.0)
+    territory_enabled: bool = True
+    territory_cell_size: float = Field(default=100.0, gt=0.0)
+    territory_decay: float = Field(default=0.99, ge=0.0, le=1.0)
+    territory_bonus_max: float = Field(default=0.15, ge=0.0, le=1.0)
+
+
+class EnvironmentConfig(BaseModel):
+    """Environmental scarcity, obstacle, and deterministic dynamic event parameters."""
+
+    scarcity_level: float = Field(default=1.0, gt=0.0, le=3.0)
+    events_enabled: bool = False
+    event_interval: int = Field(default=250, ge=10)
+    max_obstacles: int = Field(default=6, ge=0)
 
 
 class SimulationConfig(BaseModel):
@@ -147,7 +160,7 @@ class SimulationConfig(BaseModel):
     seed: int = 12345
     tick_rate: float = Field(default=20.0, gt=0.0, le=200.0)
     snapshot_interval: int = Field(default=1, ge=1)
-    engine_version: str = "0.4.0"
+    engine_version: str = "0.5.0"
     obs_version: str = "obs_v2"
     network_version: str = "mlp_38_32_16_12_v1"
     world: WorldConfig = Field(default_factory=WorldConfig)
@@ -155,3 +168,4 @@ class SimulationConfig(BaseModel):
     decision: DecisionConfig = Field(default_factory=DecisionConfig)
     evolution: EvolutionConfig = Field(default_factory=EvolutionConfig)
     social: SocialConfig = Field(default_factory=SocialConfig)
+    environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
