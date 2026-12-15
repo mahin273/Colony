@@ -18,6 +18,10 @@ from app.evolution.reproduction import resolve_continuous_reproduction
 from app.neural.network import compute_param_count
 from app.simulation.pheromone import PheromoneGrid
 from app.simulation.world import ResourceType, World
+from app.social.competition import HeavyNodeContestTracker
+from app.social.free_rider import compute_cheater_metrics
+from app.social.groups import GroupManager
+from app.social.trust import decay_relationships
 
 
 class SimulationEngine:
@@ -59,6 +63,14 @@ class SimulationEngine:
             capacity=self.config.population.max,
             dimensions=self.world.dimensions,
         )
+        self.group_manager = GroupManager(
+            dimensions=self.world.dimensions,
+            max_agents=self.config.population.max,
+        )
+        self.heavy_tracker = HeavyNodeContestTracker(
+            heavy_effort_required=self.config.social.heavy_effort_required
+        )
+
         self.ticks_since_food = np.zeros(self.config.population.max, dtype=np.int32)
         self.explore_targets = np.zeros(
             (self.config.population.max, self.world.dimensions), dtype=np.float64
@@ -99,6 +111,7 @@ class SimulationEngine:
                     pop_cfg=self.config.population,
                     tick=self.tick,
                     update_memory=True,
+                    group_manager=self.group_manager,
                 )
                 instincts = evaluate_instincts(
                     agents=self.agents,
@@ -110,6 +123,8 @@ class SimulationEngine:
                     decision_cfg=self.config.decision,
                     tick=self.tick,
                     ticks_since_food=self.ticks_since_food,
+                    social_cfg=self.config.social,
+                    group_manager=self.group_manager,
                 )
                 breakdown = decide_actions(
                     agents=self.agents,
@@ -127,10 +142,24 @@ class SimulationEngine:
                 resting_mask = np.zeros_like(alive_mask)
 
             path_costs = self._resolve_movement(alive_mask)
-            self.last_harvested_total = self._resolve_harvesting(alive_mask)
+            solo_harvest = self._resolve_harvesting(alive_mask)
+            heavy_harvest, heavy_events = self.heavy_tracker.step(
+                world=self.world,
+                agents=self.agents,
+                memory=self.memory,
+                group_manager=self.group_manager,
+                social_cfg=self.config.social,
+                pop_cfg=self.config.population,
+                tick=self.tick,
+            )
+            for evt in heavy_events:
+                self._append_event(evt["event_type"], evt["metadata"])
+
+            self.last_harvested_total = solo_harvest + heavy_harvest
             self.cumulative_harvested += self.last_harvested_total
 
             if breakdown is not None:
+                self._resolve_social_step(breakdown)
                 self._deposit_pheromones(breakdown)
                 for slot in breakdown.alive_slots.tolist():
                     self.memory.record_action(
@@ -138,10 +167,20 @@ class SimulationEngine:
                         int(self.agents.current_action[slot]),
                         float(self.agents.last_reward[slot]),
                     )
+            else:
+                self._resolve_group_maintenance()
 
             self._update_energy_and_age(alive_mask, path_costs, resting_mask)
+            decay_relationships(self.memory, alive_mask)
             self._resolve_reproduction()
             self._resolve_death(self.agents.alive.copy())
+
+            # Dissolve any groups that dropped below 2 alive members after deaths.
+            for evt in self.group_manager.dissolve_undersized_groups(
+                self.agents, self.tick
+            ):
+                self._append_event(evt["event_type"], evt["metadata"])
+            self.group_manager.update_derived_stats(self.agents, self.memory)
         else:
             self.last_harvested_total = 0.0
             self.last_decision_breakdown = None
@@ -155,10 +194,67 @@ class SimulationEngine:
                     "alive_count": current_metrics["alive_count"],
                     "total_births": self.total_births,
                     "total_deaths": self.total_deaths,
+                    "group_count": current_metrics["group_count"],
+                    "cheater_ratio": current_metrics["cheater_ratio"],
                     **compute_diversity_metrics(self.agents),
                 }
             )
         return current_metrics
+
+    def _resolve_social_step(self, breakdown: DecisionBreakdown) -> None:
+        join_slots: list[int] = []
+        leave_slots: list[int] = []
+        share_slots: list[int] = []
+
+        for row, slot in enumerate(breakdown.alive_slots.tolist()):
+            act = int(breakdown.chosen_actions[row])
+            if act == int(ActionType.JOIN_GROUP):
+                join_slots.append(slot)
+            elif act == int(ActionType.LEAVE_GROUP):
+                leave_slots.append(slot)
+            elif act == int(ActionType.SHARE):
+                share_slots.append(slot)
+
+        for evt in self.group_manager.process_leaves(leave_slots, self.agents, self.tick):
+            self._append_event(evt["event_type"], evt["metadata"])
+
+        for evt in self.group_manager.process_join_requests(
+            join_slots,
+            self.agents,
+            self.memory,
+            self.config.social,
+            self.tick,
+            self.rng.tiebreak,
+        ):
+            self._append_event(evt["event_type"], evt["metadata"])
+
+        self.group_manager.process_pool_interactions(
+            share_slots,
+            self.agents,
+            self.memory,
+            self.config.social,
+            self.config.population,
+            self.tick,
+        )
+        self._resolve_group_maintenance()
+
+    def _resolve_group_maintenance(self) -> None:
+        for evt in self.group_manager.apply_membership_costs_and_expulsions(
+            self.agents, self.memory, self.config.social, self.tick
+        ):
+            self._append_event(evt["event_type"], evt["metadata"])
+
+        for evt in self.group_manager.dissolve_undersized_groups(
+            self.agents, self.tick
+        ):
+            self._append_event(evt["event_type"], evt["metadata"])
+
+        self.group_manager.share_food_memory(
+            self.agents,
+            self.memory,
+            self.config.world.perception_radius,
+            self.tick,
+        )
 
     def _resting_mask(
         self, alive_mask: np.ndarray, breakdown: DecisionBreakdown
@@ -183,7 +279,12 @@ class SimulationEngine:
             self.agents.current_action[slot] = action
             speed = max_speed * float(np.clip(breakdown.move_intensity[row], 0.25, 1.0))
 
-            if action == int(ActionType.REST):
+            if action in (
+                int(ActionType.REST),
+                int(ActionType.JOIN_GROUP),
+                int(ActionType.LEAVE_GROUP),
+                int(ActionType.SHARE),
+            ):
                 self.agents.velocity[slot] = 0.0
                 continue
 
@@ -312,9 +413,21 @@ class SimulationEngine:
             amount = min(harvest_rate, avail, float(room))
             if amount > 0.0:
                 res.quantity[ridx] -= amount
-                self.agents.energy[slot] += amount
-                self.agents.lifetime_energy[slot] += amount
-                self.agents.last_reward[slot] = amount
+                gid = int(self.agents.group_id[slot])
+                grp = self.group_manager.groups.get(gid) if gid >= 0 else None
+                tax = amount * self.config.social.pool_tax if grp is not None else 0.0
+                net = amount - tax
+                self.agents.energy[slot] += net
+                self.agents.lifetime_energy[slot] += net
+                self.agents.last_reward[slot] += net
+                if grp is not None:
+                    grp.shared_pool += tax
+                    from app.social.free_rider import update_contribution_ema
+
+                    update_contribution_ema(
+                        self.agents, slot, tax, alpha=self.config.social.ema_alpha
+                    )
+                    grp.historical_performance += amount
                 self.ticks_since_food[slot] = 0
                 total_harvested += amount
 
@@ -379,6 +492,7 @@ class SimulationEngine:
             died_slots = np.flatnonzero(died)
             self.agents.alive[died] = False
             self.agents.velocity[died] = 0.0
+            self.agents.group_id[died] = -1
             self.total_deaths += int(died_slots.size)
             for slot in died_slots.tolist():
                 self._append_event(
@@ -448,6 +562,15 @@ class SimulationEngine:
             if alive_count > 0
             else 0
         )
+        grouped_slots = [
+            s for g in self.group_manager.groups.values() for s in g.member_slots
+        ]
+        grouped_count = len(grouped_slots)
+        group_count = len(self.group_manager.groups)
+        mean_group_size = grouped_count / float(group_count) if group_count > 0 else 0.0
+        cheater_info = compute_cheater_metrics(
+            self.agents, grouped_slots, self.config.social.theta_expel
+        )
         return {
             "tick": self.tick,
             "alive_count": alive_count,
@@ -459,6 +582,11 @@ class SimulationEngine:
             "total_deaths": self.total_deaths,
             "max_generation": max_gen,
             "distinct_lineages": distinct_lineages,
+            "group_count": group_count,
+            "grouped_agents": grouped_count,
+            "independent_agents": max(0, alive_count - grouped_count),
+            "mean_group_size": round(mean_group_size, 3),
+            "cheater_ratio": round(cheater_info["cheater_ratio"], 4),
         }
 
     def quantize_positions(self, coords: np.ndarray) -> np.ndarray:
@@ -500,6 +628,11 @@ class SimulationEngine:
             for i in range(res.count)
         ]
 
+        groups_payload = [
+            grp.to_dict(self.agents, self.config.social.theta_expel)
+            for grp in self.group_manager.groups.values()
+        ]
+
         return {
             "type": "simulation_snapshot",
             "simulation_id": sim_id,
@@ -509,6 +642,7 @@ class SimulationEngine:
             "world_size": self.world.size.tolist(),
             "agents": agents_payload,
             "resources": resources_payload,
+            "groups": groups_payload,
             "metrics": self.metrics(),
         }
 
@@ -523,10 +657,14 @@ class SimulationEngine:
             self.agents.velocity,
             self.agents.energy,
             self.agents.age,
+            self.agents.group_id,
             self.agents.generation,
+            self.agents.contribution_ema,
             self.agents.weights,
             self.world.resources.quantity,
+            self.world.resources.progress,
             self.pheromone.grid,
+            self.group_manager.low_contrib_streak,
         ):
             hasher.update(np.ascontiguousarray(arr).tobytes())
         return hasher.hexdigest()

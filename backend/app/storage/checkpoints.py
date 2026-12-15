@@ -25,6 +25,30 @@ def save_checkpoint(engine: "SimulationEngine", path: str | Path) -> Path:
         "cumulative_harvested": engine.cumulative_harvested,
         "total_births": engine.total_births,
         "total_deaths": engine.total_deaths,
+        "next_group_id": engine.group_manager.next_group_id,
+        "groups": [
+            {
+                "id": g.id,
+                "creation_tick": g.creation_tick,
+                "dimensions": g.dimensions,
+                "shared_pool": g.shared_pool,
+                "centroid": g.centroid.tolist(),
+                "cohesion": g.cohesion,
+                "stability": g.stability,
+                "reputation": g.reputation,
+                "membership_policy": g.membership_policy,
+                "historical_performance": g.historical_performance,
+                "join_count": g.join_count,
+                "leave_count": g.leave_count,
+                "expel_count": g.expel_count,
+                "heavy_wins": g.heavy_wins,
+            }
+            for g in engine.group_manager.groups.values()
+        ],
+        "party_effort": {
+            str(node_idx): {str(pid): val for pid, val in pmap.items()}
+            for node_idx, pmap in engine.heavy_tracker.party_effort.items()
+        },
         "rng_states": {
             "world": engine.rng.world.bit_generator.state,
             "events": engine.rng.events.bit_generator.state,
@@ -73,6 +97,7 @@ def save_checkpoint(engine: "SimulationEngine", path: str | Path) -> Path:
         res_effort_required=engine.world.resources.effort_required,
         res_progress=engine.world.resources.progress,
         pheromone_grid=engine.pheromone.grid,
+        low_contrib_streak=engine.group_manager.low_contrib_streak,
         ticks_since_food=engine.ticks_since_food,
         explore_targets=engine.explore_targets,
         explore_ttl=engine.explore_ttl,
@@ -142,9 +167,41 @@ def load_checkpoint(path: str | Path) -> "SimulationEngine":
         engine.world.resources.progress[:] = data["res_progress"]
 
         engine.pheromone.grid[:] = data["pheromone_grid"]
+        if "low_contrib_streak" in data:
+            engine.group_manager.low_contrib_streak[:] = data["low_contrib_streak"]
         engine.ticks_since_food[:] = data["ticks_since_food"]
         engine.explore_targets[:] = data["explore_targets"]
         engine.explore_ttl[:] = data["explore_ttl"]
+
+        from app.social.groups import Group
+
+        engine.group_manager.next_group_id = int(meta.get("next_group_id", 1))
+        engine.group_manager.groups.clear()
+        for g_raw in meta.get("groups", []):
+            grp = Group(
+                id=int(g_raw["id"]),
+                creation_tick=int(g_raw["creation_tick"]),
+                dimensions=int(g_raw["dimensions"]),
+                shared_pool=float(g_raw["shared_pool"]),
+                centroid=np.asarray(g_raw["centroid"], dtype=np.float64),
+                cohesion=float(g_raw["cohesion"]),
+                stability=float(g_raw["stability"]),
+                reputation=float(g_raw["reputation"]),
+                membership_policy=str(g_raw["membership_policy"]),
+                historical_performance=float(g_raw["historical_performance"]),
+                join_count=int(g_raw["join_count"]),
+                leave_count=int(g_raw["leave_count"]),
+                expel_count=int(g_raw["expel_count"]),
+                heavy_wins=int(g_raw["heavy_wins"]),
+            )
+            engine.group_manager.groups[grp.id] = grp
+        engine.group_manager.sync_members_from_agents(engine.agents)
+
+        engine.heavy_tracker.party_effort.clear()
+        for node_str, pmap in meta.get("party_effort", {}).items():
+            engine.heavy_tracker.party_effort[int(node_str)] = {
+                int(pid_str): float(val) for pid_str, val in pmap.items()
+            }
 
     engine.world.rebuild_resource_index()
     engine.world.agent_index.rebuild(engine.agents.position, active_mask=engine.agents.alive)
