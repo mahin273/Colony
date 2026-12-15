@@ -1,11 +1,20 @@
 import { create } from "zustand";
 import type {
+  AgentColorMode,
+  AgentFullDetail,
+  AgentNeuralDetail,
+  AutoHighlight,
+  EvolutionPoint,
   GroupSummary,
   LayerVisibility,
+  SimEvent,
   SimulationMetrics,
   SimulationSnapshot,
   WorldAgent,
+  WorldObstacle,
+  WorldPheromone,
   WorldResource,
+  WorldTerritory,
 } from "../types/simulation";
 
 interface SimulationStore {
@@ -20,13 +29,29 @@ interface SimulationStore {
   agents: WorldAgent[];
   resources: WorldResource[];
   groups: GroupSummary[];
+  obstacles: WorldObstacle[];
+  pheromones: WorldPheromone[];
+  territories: WorldTerritory[];
+  events: SimEvent[];
+  highlights: AutoHighlight[];
+  history: EvolutionPoint[];
   metrics: SimulationMetrics;
   layers: LayerVisibility;
+  colorMode: AgentColorMode;
   zSliceHeight: number;
+  selectedAgentId: number | null;
+  selectedGroupId: number | null;
+  followAgent: boolean;
+  agentDetail: AgentFullDetail | null;
+  neuralDetail: AgentNeuralDetail | null;
   ws: WebSocket | null;
 
   setSeed: (seed: number) => void;
   setZSliceHeight: (z: number) => void;
+  setColorMode: (mode: AgentColorMode) => void;
+  setFollowAgent: (follow: boolean) => void;
+  selectAgent: (agentId: number | null) => void;
+  selectGroup: (groupId: number | null) => void;
   toggleLayer: (key: keyof LayerVisibility) => void;
   initSimulation: (seed?: number) => Promise<void>;
   start: () => Promise<void>;
@@ -35,6 +60,8 @@ interface SimulationStore {
   stepOnce: () => Promise<void>;
   reset: () => Promise<void>;
   setSpeed: (multiplier: number) => Promise<void>;
+  fetchAgentInspection: (agentId: number) => Promise<void>;
+  applyIntervention: (type: string, parameters?: Record<string, unknown>) => Promise<void>;
   disconnect: () => void;
 }
 
@@ -47,7 +74,11 @@ const DEFAULT_METRICS: SimulationMetrics = {
   cumulative_harvested: 0,
 };
 
-function dequantize(q: number[], worldSize: [number, number, number], dims: 2 | 3): [number, number, number] {
+function dequantize(
+  q: number[],
+  worldSize: [number, number, number],
+  dims: 2 | 3,
+): [number, number, number] {
   const x = ((q[0] ?? 0) / 65535) * worldSize[0];
   const y = ((q[1] ?? 0) / 65535) * worldSize[1];
   const z = dims === 3 ? ((q[2] ?? 0) / 65535) * worldSize[2] : 0;
@@ -58,15 +89,7 @@ function normalizeWorldSize(raw: number[], dims: 2 | 3): [number, number, number
   return [raw[0] ?? 1000, raw[1] ?? 1000, dims === 3 ? (raw[2] ?? 300) : 10];
 }
 
-function applySnapshot(snap: SimulationSnapshot): {
-  dimensions: 2 | 3;
-  worldSize: [number, number, number];
-  agents: WorldAgent[];
-  resources: WorldResource[];
-  groups: GroupSummary[];
-  metrics: SimulationMetrics;
-  status: "idle" | "running" | "paused";
-} {
+function applySnapshot(snap: SimulationSnapshot) {
   const worldSize = normalizeWorldSize(snap.world_size, snap.dimensions);
   const agents: WorldAgent[] = snap.agents.map((a) => {
     const [x, y, z] = dequantize(a.pos, worldSize, snap.dimensions);
@@ -79,6 +102,8 @@ function applySnapshot(snap: SimulationSnapshot): {
       action: a.action,
       group_id: a.group_id,
       generation: a.generation,
+      lineage_id: a.lineage_id ?? a.id,
+      hue: a.hue ?? ((a.id * 0.61803398875) % 1.0),
     };
   });
   const resources: WorldResource[] = snap.resources.map((r) => {
@@ -94,15 +119,42 @@ function applySnapshot(snap: SimulationSnapshot): {
       progress: r.progress,
     };
   });
+  const obstacles: WorldObstacle[] = (snap.obstacles ?? []).map((o) => {
+    const [x, y, z] = dequantize(o.pos, worldSize, snap.dimensions);
+    return { id: o.id, kind: o.kind, x, y, z, radius: o.radius };
+  });
+  const pheromones: WorldPheromone[] = (snap.pheromones ?? []).map((p) => {
+    const [x, y, z] = dequantize(p.pos, worldSize, snap.dimensions);
+    return { x, y, z, intensity: p.intensity };
+  });
+  const territories: WorldTerritory[] = (snap.territories ?? []).map((t) => {
+    const [x, y, z] = dequantize(t.pos, worldSize, snap.dimensions);
+    return { x, y, z, group_id: t.group_id, strength: t.strength };
+  });
+
   return {
     dimensions: snap.dimensions,
     worldSize,
     agents,
     resources,
     groups: snap.groups ?? [],
+    obstacles,
+    pheromones,
+    territories,
+    events: snap.events ?? [],
+    highlights: snap.highlights ?? [],
+    history: snap.history ?? [],
     metrics: snap.metrics,
     status: snap.status,
   };
+}
+
+async function apiGet<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  }
+  return (await res.json()) as T;
 }
 
 async function apiPost<T>(url: string, body?: unknown): Promise<T> {
@@ -112,8 +164,7 @@ async function apiPost<T>(url: string, body?: unknown): Promise<T> {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`HTTP ${res.status}: ${text}`);
+    throw new Error(`HTTP ${res.status}: ${await res.text()}`);
   }
   return (await res.json()) as T;
 }
@@ -130,19 +181,46 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   agents: [],
   resources: [],
   groups: [],
+  obstacles: [],
+  pheromones: [],
+  territories: [],
+  events: [],
+  highlights: [],
+  history: [],
   metrics: DEFAULT_METRICS,
   layers: {
     agents: true,
     resources: true,
+    heavyRings: true,
+    groupHulls: true,
+    pheromone: true,
+    territory: true,
+    obstacles: true,
+    shadows: true,
     bounds: true,
     grid: true,
     zSlice: false,
   },
+  colorMode: "lineage",
   zSliceHeight: 150,
+  selectedAgentId: null,
+  selectedGroupId: null,
+  followAgent: false,
+  agentDetail: null,
+  neuralDetail: null,
   ws: null,
 
   setSeed: (seed) => set({ seed }),
   setZSliceHeight: (zSliceHeight) => set({ zSliceHeight }),
+  setColorMode: (colorMode) => set({ colorMode }),
+  setFollowAgent: (followAgent) => set({ followAgent }),
+  selectGroup: (selectedGroupId) => set({ selectedGroupId }),
+  selectAgent: (selectedAgentId) => {
+    set({ selectedAgentId, agentDetail: null, neuralDetail: null });
+    if (selectedAgentId !== null) {
+      void get().fetchAgentInspection(selectedAgentId);
+    }
+  },
   toggleLayer: (key) =>
     set((state) => ({
       layers: { ...state.layers, [key]: !state.layers[key] },
@@ -150,9 +228,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
 
   disconnect: () => {
     const existing = get().ws;
-    if (existing) {
-      existing.close();
-    }
+    if (existing) existing.close();
     set({ ws: null, connected: false });
   },
 
@@ -160,7 +236,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
     const seed = overrideSeed ?? get().seed;
     get().disconnect();
     try {
-      set({ error: null, seed });
+      set({ error: null, seed, selectedAgentId: null, agentDetail: null, neuralDetail: null });
       const created = await apiPost<{ id: string; speed_multiplier: number }>("/api/simulations", {
         seed,
       });
@@ -211,6 +287,8 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
         `/api/simulations/${id}/pause`,
       );
       set({ status: res.status, error: null });
+      const sel = get().selectedAgentId;
+      if (sel !== null) void get().fetchAgentInspection(sel);
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -235,6 +313,8 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
     try {
       const snap = await apiPost<SimulationSnapshot>(`/api/simulations/${id}/step?steps=1`);
       set({ ...applySnapshot(snap), error: null });
+      const sel = get().selectedAgentId;
+      if (sel !== null) void get().fetchAgentInspection(sel);
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -245,7 +325,14 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
     if (!id) return;
     try {
       const snap = await apiPost<SimulationSnapshot>(`/api/simulations/${id}/reset`);
-      set({ ...applySnapshot(snap), error: null });
+      set({
+        ...applySnapshot(snap),
+        selectedAgentId: null,
+        selectedGroupId: null,
+        agentDetail: null,
+        neuralDetail: null,
+        error: null,
+      });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -260,6 +347,36 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
         { speed_multiplier: multiplier },
       );
       set({ speedMultiplier: res.speed_multiplier, error: null });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  fetchAgentInspection: async (agentId) => {
+    const simId = get().simulationId;
+    if (!simId) return;
+    try {
+      const [detail, neural] = await Promise.all([
+        apiGet<AgentFullDetail>(`/api/simulations/${simId}/agents/${agentId}`),
+        apiGet<AgentNeuralDetail>(`/api/simulations/${simId}/agents/${agentId}/neural`),
+      ]);
+      if (get().selectedAgentId === agentId) {
+        set({ agentDetail: detail, neuralDetail: neural, error: null });
+      }
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  applyIntervention: async (type, parameters = {}) => {
+    const simId = get().simulationId;
+    if (!simId) return;
+    try {
+      const res = await apiPost<{ snapshot: SimulationSnapshot }>(
+        `/api/simulations/${simId}/interventions`,
+        { type, parameters },
+      );
+      set({ ...applySnapshot(res.snapshot), error: null });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
     }
