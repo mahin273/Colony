@@ -120,6 +120,7 @@ export function ControlBar() {
       <div className="flex items-center gap-4 font-mono text-xs text-slate-300">
         <span>Tick: {metrics.tick}</span>
         <span>Alive: {metrics.alive_count}</span>
+        <span>Groups: {metrics.group_count ?? 0}</span>
         <span>Avg Energy: {metrics.mean_energy.toFixed(1)}</span>
         <span>World Food: {metrics.total_resource.toFixed(0)}</span>
       </div>
