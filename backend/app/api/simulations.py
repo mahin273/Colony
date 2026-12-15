@@ -123,6 +123,19 @@ def get_simulation_state(
     return sim.engine.snapshot(sim_id=sim.id, status=sim.status)
 
 
+@router.get("/api/simulations/{sim_id}/agents/{agent_id}/decision")
+def get_agent_decision(
+    sim_id: str,
+    agent_id: int,
+    manager: SimulationManager = Depends(get_manager),
+) -> dict[str, Any]:
+    sim = _get_or_404(manager, sim_id)
+    detail = sim.engine.agent_decision_detail(agent_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found")
+    return detail
+
+
 @router.websocket("/ws/simulations/{sim_id}")
 async def simulation_websocket(websocket: WebSocket, sim_id: str) -> None:
     manager: SimulationManager = websocket.app.state.sim_manager

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from app.core.config import PopulationConfig
+from app.neural.layers import DenseLayer
 
 BEHAVIOR_GENE_NAMES: tuple[str, ...] = (
     "tau",
@@ -75,6 +76,8 @@ class AgentState:
         world_size: np.ndarray,
         rng: np.random.Generator,
         weight_count: int = 0,
+        layer_sizes: tuple[int, ...] | None = None,
+        init_strategy: str = "small",
     ) -> "AgentState":
         dimensions = int(world_size.shape[0])
         state = cls(
@@ -96,14 +99,37 @@ class AgentState:
         state.energy[:n] = pop_config.initial_energy
         state.age[:n] = 0
         state.health[:n] = 1.0
-        state.genes_behavior[:n, 0] = 1.0  # tau
+        state.genes_behavior[:n, 0] = pop_config.default_tau  # tau
+        state.genes_behavior[:n, 1] = rng.uniform(0.0, 0.5, size=n)  # explore_bias
         state.genes_behavior[:n, 6] = 1.0  # perception_radius_scale
         state.genes_behavior[:n, 7] = rng.uniform(0.0, 1.0, size=n)  # preferred_altitude
+
+        if weight_count > 0 and layer_sizes is not None:
+            for slot in range(n):
+                parts: list[np.ndarray] = []
+                for idx in range(len(layer_sizes) - 1):
+                    layer = DenseLayer(
+                        layer_sizes[idx],
+                        layer_sizes[idx + 1],
+                        activation="tanh",
+                        init_strategy=init_strategy,
+                        rng=rng,
+                    )
+                    parts.append(layer.weights.reshape(-1))
+                    parts.append(layer.bias.reshape(-1))
+                state.weights[slot] = np.concatenate(parts).astype(np.float32)
+
         return state
 
     @property
     def alive_count(self) -> int:
         return int(np.count_nonzero(self.alive))
+
+    def slot_of_id(self, agent_id: int) -> int | None:
+        matches = np.flatnonzero(self.id == agent_id)
+        if matches.size == 0:
+            return None
+        return int(matches[0])
 
     def view(self, slot: int) -> AgentView:
         if slot < 0 or slot >= self.capacity:

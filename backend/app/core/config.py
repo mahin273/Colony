@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+DEFAULT_INSTINCTS: tuple[str, ...] = ("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8")
+
 
 class WorldConfig(BaseModel):
     """Spatial world, resource node, and physics parameters."""
@@ -27,6 +29,10 @@ class WorldConfig(BaseModel):
     heavy_regen: float = Field(default=0.25, ge=0.0)
     regeneration_enabled: bool = True
     altitude_stratification: bool = True
+    pheromone_enabled: bool = True
+    pheromone_cell_size: float = Field(default=50.0, gt=0.0)
+    pheromone_decay: float = Field(default=0.985, ge=0.0, le=1.0)
+    pheromone_diffusion: float = Field(default=0.05, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def validate_size_matches_dimensions(self) -> "WorldConfig":
@@ -49,9 +55,11 @@ class PopulationConfig(BaseModel):
     initial_energy: float = Field(default=100.0, gt=0.0)
     energy_max: float = Field(default=150.0, gt=0.0)
     base_metabolism: float = Field(default=0.15, ge=0.0)
+    rest_metabolism_factor: float = Field(default=0.4, ge=0.0, le=1.0)
     move_cost_per_unit: float = Field(default=0.08, ge=0.0)
     max_speed: float = Field(default=4.5, gt=0.0)
     max_age: int = Field(default=5000, ge=1)
+    default_tau: float = Field(default=0.25, ge=0.0)
     death_enabled: bool = True
 
     @model_validator(mode="after")
@@ -64,19 +72,39 @@ class PopulationConfig(BaseModel):
 
 
 class DecisionConfig(BaseModel):
-    """Decision pipeline switches (Phase 1 uses baseline foraging)."""
+    """Decision pipeline configuration, experimental arm, and instinct ablations."""
 
-    phase1_foraging: bool = True
+    arm: Literal[
+        "random",
+        "instincts_only",
+        "pure_nn",
+        "pure_nn_bc",
+        "hybrid",
+        "hybrid_frozen",
+        "disabled",
+    ] = "hybrid"
+    phase1_foraging: bool | None = None
+    beta: float = Field(default=1.0, ge=0.0)
+    eps: float = Field(default=0.05, ge=0.0)
+    energy_reserve: float = Field(default=5.0, ge=0.0)
+    hidden_layers: tuple[int, int] = (32, 16)
+    instincts_enabled: tuple[str, ...] = DEFAULT_INSTINCTS
+
+    @model_validator(mode="after")
+    def sync_legacy_flag(self) -> "DecisionConfig":
+        if self.phase1_foraging is False:
+            self.arm = "disabled"
+        return self
 
 
 class SimulationConfig(BaseModel):
     """Top-level configuration for a deterministic simulation run."""
 
-    name: str = "phase1_demo"
+    name: str = "colony_default"
     seed: int = 12345
     tick_rate: float = Field(default=20.0, gt=0.0, le=200.0)
     snapshot_interval: int = Field(default=1, ge=1)
-    engine_version: str = "0.1.0-phase1"
+    engine_version: str = "0.2.0"
     obs_version: str = "obs_v2"
     network_version: str = "mlp_38_32_16_12_v1"
     world: WorldConfig = Field(default_factory=WorldConfig)
