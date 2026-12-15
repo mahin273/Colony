@@ -43,12 +43,20 @@ class Group:
 
     def to_dict(self, agents: AgentState, theta_expel: float = -0.5) -> dict[str, Any]:
         c_metrics = compute_cheater_metrics(agents, self.member_slots, theta_expel)
+        radius = 35.0
+        if self.member_slots:
+            dists = np.linalg.norm(
+                agents.position[self.member_slots] - self.centroid[: self.dimensions],
+                axis=1,
+            )
+            radius = max(35.0, float(np.max(dists)) + 20.0)
         return {
             "id": self.id,
             "creation_tick": self.creation_tick,
             "member_ids": [int(agents.id[s]) for s in self.member_slots],
             "member_count": len(self.member_slots),
             "centroid": [round(float(v), 2) for v in self.centroid[: self.dimensions]],
+            "radius": round(radius, 2),
             "shared_pool": round(float(self.shared_pool), 3),
             "cohesion": round(float(self.cohesion), 4),
             "stability": round(float(self.stability), 4),
@@ -349,7 +357,10 @@ class GroupManager:
                     {
                         "tick": tick,
                         "event_type": "group_dissolved",
-                        "metadata": {"group_id": gid},
+                        "metadata": {
+                            "group_id": gid,
+                            "had_heavy_win": grp.heavy_wins > 0,
+                        },
                     }
                 )
         return events

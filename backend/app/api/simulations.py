@@ -15,6 +15,11 @@ class SpeedUpdateRequest(BaseModel):
     speed_multiplier: float = Field(ge=0.1, le=20.0)
 
 
+class InterventionRequest(BaseModel):
+    type: str
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+
 def get_manager(request: Request) -> SimulationManager:
     return request.app.state.sim_manager
 
@@ -148,6 +153,37 @@ def list_simulation_agents(
     ]
 
 
+@router.post("/api/simulations/{sim_id}/interventions")
+async def apply_simulation_intervention(
+    sim_id: str,
+    body: InterventionRequest,
+    manager: SimulationManager = Depends(get_manager),
+) -> dict[str, Any]:
+    from app.simulation.interventions import apply_intervention
+
+    sim = _get_or_404(manager, sim_id)
+    try:
+        record = apply_intervention(sim.engine, body.type, body.parameters)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await manager.broadcast(sim)
+    return {
+        "intervention": record,
+        "snapshot": sim.engine.snapshot(sim_id=sim.id, status=sim.status),
+    }
+
+
+@router.get("/api/simulations/{sim_id}/highlights")
+def get_simulation_highlights(
+    sim_id: str,
+    manager: SimulationManager = Depends(get_manager),
+) -> list[dict[str, Any]]:
+    sim = _get_or_404(manager, sim_id)
+    return sim.engine.highlights
+
+
 @router.get("/api/simulations/{sim_id}/agents/{agent_id}")
 def get_simulation_agent(
     sim_id: str,
@@ -155,27 +191,23 @@ def get_simulation_agent(
     manager: SimulationManager = Depends(get_manager),
 ) -> dict[str, Any]:
     sim = _get_or_404(manager, sim_id)
-    slot = sim.engine.agents.slot_of_id(agent_id)
-    if slot is None:
+    detail = sim.engine.agent_full_detail(agent_id)
+    if detail is None:
         raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found")
-    v = sim.engine.agents.view(slot)
-    return {
-        "id": v.id,
-        "alive": v.alive,
-        "position": [round(float(x), 3) for x in v.position],
-        "velocity": [round(float(x), 3) for x in v.velocity],
-        "energy": round(v.energy, 3),
-        "age": v.age,
-        "health": round(v.health, 3),
-        "group_id": v.group_id,
-        "generation": v.generation,
-        "parent_id": v.parent_id,
-        "root_lineage_id": v.root_lineage_id,
-        "offspring_count": v.offspring_count,
-        "lifetime_energy": round(v.lifetime_energy, 3),
-        "contribution_ema": round(v.contribution_ema, 4),
-        "current_action": v.current_action,
-    }
+    return detail
+
+
+@router.get("/api/simulations/{sim_id}/agents/{agent_id}/neural")
+def get_agent_neural(
+    sim_id: str,
+    agent_id: int,
+    manager: SimulationManager = Depends(get_manager),
+) -> dict[str, Any]:
+    sim = _get_or_404(manager, sim_id)
+    detail = sim.engine.agent_neural_detail(agent_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found")
+    return detail
 
 
 @router.get("/api/simulations/{sim_id}/agents/{agent_id}/decision")
