@@ -1,0 +1,29 @@
+DesignDoc.md
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Local data / DB / checkpoints
+*.db
+*.sqlite
+*.sqlite3
+experiments/results/
+checkpoints/
+
+# Env / OS
+.env
+.env.local
+.DS_Store
