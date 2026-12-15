@@ -97,6 +97,26 @@ class DecisionConfig(BaseModel):
         return self
 
 
+class EvolutionConfig(BaseModel):
+    """Continuous and episodic neuroevolution parameters."""
+
+    mode: Literal["continuous", "episodic"] = "continuous"
+    enabled: bool = True
+    repro_threshold: float = Field(default=125.0, gt=0.0)
+    min_repro_age: int = Field(default=80, ge=0)
+    repro_cooldown: int = Field(default=60, ge=0)
+    repro_cost: float = Field(default=48.0, gt=0.0)
+    child_energy_fraction: float = Field(default=0.85, gt=0.0, le=1.0)
+    spawn_radius: float = Field(default=20.0, ge=0.0)
+    mutation_rate: float = Field(default=0.05, ge=0.0, le=1.0)
+    mutation_scale: float = Field(default=0.1, ge=0.0)
+    weight_replace_rate: float = Field(default=0.005, ge=0.0, le=1.0)
+    gene_mutation_rate: float = Field(default=0.15, ge=0.0, le=1.0)
+    gene_mutation_scale: float = Field(default=0.05, ge=0.0)
+    sexual_reproduction: bool = False
+    stats_interval: int = Field(default=50, ge=1)
+
+
 class SimulationConfig(BaseModel):
     """Top-level configuration for a deterministic simulation run."""
 
@@ -104,9 +124,10 @@ class SimulationConfig(BaseModel):
     seed: int = 12345
     tick_rate: float = Field(default=20.0, gt=0.0, le=200.0)
     snapshot_interval: int = Field(default=1, ge=1)
-    engine_version: str = "0.2.0"
+    engine_version: str = "0.3.0"
     obs_version: str = "obs_v2"
     network_version: str = "mlp_38_32_16_12_v1"
     world: WorldConfig = Field(default_factory=WorldConfig)
     population: PopulationConfig = Field(default_factory=PopulationConfig)
     decision: DecisionConfig = Field(default_factory=DecisionConfig)
+    evolution: EvolutionConfig = Field(default_factory=EvolutionConfig)

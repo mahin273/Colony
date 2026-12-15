@@ -18,6 +18,7 @@ Per Section 1.2 of the Technical Design Document, every programmed mechanic in `
 | `E1` | **Basal metabolism and movement cost:** Alive agents lose `base_metabolism` energy per tick (`rest_metabolism_factor` when resting) plus `move_cost_per_unit * path_cost`. | `population.base_metabolism`, `population.rest_metabolism_factor`, `population.move_cost_per_unit` |
 | `E2` | **Resource harvesting & regeneration:** Agents within `harvest_radius` of a non-heavy node (`basic`, `rare`) harvest available energy up to `harvest_rate` and `energy_max - energy`. Nodes regenerate each tick up to `max_capacity`. | `world.harvest_radius`, `world.regeneration_enabled` |
 | `E3` | **Death condition:** Agents with `energy <= 0`, `health <= 0`, or `age > max_age` transition to dead (`alive = False`). | `population.death_enabled` |
+| `E4` | **Continuous reproduction & mutation:** Alive agents meeting `energy >= repro_threshold`, `age >= min_repro_age`, cooldown, and `population < max` spawn nearby offspring with mutated weights and genes. | `evolution.enabled`, `evolution.mode`, `evolution.sexual_reproduction` |
 
 ## Instinct Rules (`decision.instincts_enabled`)
 

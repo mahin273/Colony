@@ -13,6 +13,8 @@ from app.agents.observations import build_observations, observation_dim
 from app.agents.state import AgentState
 from app.core.config import SimulationConfig
 from app.core.random import RNGStreams
+from app.evolution.diversity import compute_diversity_metrics
+from app.evolution.reproduction import resolve_continuous_reproduction
 from app.neural.network import compute_param_count
 from app.simulation.pheromone import PheromoneGrid
 from app.simulation.world import ResourceType, World
@@ -67,6 +69,10 @@ class SimulationEngine:
         self.tick: int = 0
         self.last_harvested_total: float = 0.0
         self.cumulative_harvested: float = 0.0
+        self.total_births: int = 0
+        self.total_deaths: int = 0
+        self.events_log: list[dict[str, Any]] = []
+        self.evolution_history: list[dict[str, Any]] = []
 
     def step(self) -> dict[str, Any]:
         """Advance the simulation by exactly one deterministic tick."""
@@ -134,13 +140,25 @@ class SimulationEngine:
                     )
 
             self._update_energy_and_age(alive_mask, path_costs, resting_mask)
-            self._resolve_death(alive_mask)
+            self._resolve_reproduction()
+            self._resolve_death(self.agents.alive.copy())
         else:
             self.last_harvested_total = 0.0
             self.last_decision_breakdown = None
 
         self.tick += 1
-        return self.metrics()
+        current_metrics = self.metrics()
+        if self.tick % self.config.evolution.stats_interval == 0:
+            self.evolution_history.append(
+                {
+                    "tick": self.tick,
+                    "alive_count": current_metrics["alive_count"],
+                    "total_births": self.total_births,
+                    "total_deaths": self.total_deaths,
+                    **compute_diversity_metrics(self.agents),
+                }
+            )
+        return current_metrics
 
     def _resting_mask(
         self, alive_mask: np.ndarray, breakdown: DecisionBreakdown
@@ -184,7 +202,6 @@ class SimulationEngine:
                     self.agents.velocity[slot] = (grad / norm) * speed
                     continue
 
-            # EXPLORE (or fallback when target unavailable): sample persistent 3D target biased by preferred_altitude
             if (
                 self.explore_ttl[slot] <= 0
                 or float(np.linalg.norm(self.explore_targets[slot] - self.agents.position[slot]))
@@ -296,6 +313,7 @@ class SimulationEngine:
             if amount > 0.0:
                 res.quantity[ridx] -= amount
                 self.agents.energy[slot] += amount
+                self.agents.lifetime_energy[slot] += amount
                 self.agents.last_reward[slot] = amount
                 self.ticks_since_food[slot] = 0
                 total_harvested += amount
@@ -317,6 +335,36 @@ class SimulationEngine:
         self.agents.energy[alive_mask] -= basal_costs + move_cost * path_costs
         self.agents.age[alive_mask] += 1
 
+    def _resolve_reproduction(self) -> None:
+        mutate_heritable = self.config.decision.arm not in (
+            "hybrid_frozen",
+            "random",
+            "instincts_only",
+        )
+        births = resolve_continuous_reproduction(
+            agents=self.agents,
+            memory=self.memory,
+            world_size=self.world.size,
+            evo_cfg=self.config.evolution,
+            pop_cfg=self.config.population,
+            tick=self.tick,
+            rng_mutation=self.rng.mutation,
+            rng_tiebreak=self.rng.tiebreak,
+            mutate_heritable=mutate_heritable,
+        )
+        if births:
+            self.total_births += len(births)
+            for b in births:
+                self._append_event(
+                    "agent_born",
+                    {
+                        "parent_id": b.parent_id,
+                        "child_id": b.child_id,
+                        "generation": b.generation,
+                        "lineage_id": b.lineage_id,
+                    },
+                )
+
     def _resolve_death(self, alive_mask: np.ndarray) -> None:
         """Transition agents meeting death criteria to alive=False (E3)."""
         if not self.config.population.death_enabled:
@@ -328,8 +376,27 @@ class SimulationEngine:
             | (self.agents.age > max_age)
         )
         if np.any(died):
+            died_slots = np.flatnonzero(died)
             self.agents.alive[died] = False
             self.agents.velocity[died] = 0.0
+            self.total_deaths += int(died_slots.size)
+            for slot in died_slots.tolist():
+                self._append_event(
+                    "agent_died",
+                    {
+                        "agent_id": int(self.agents.id[slot]),
+                        "age": int(self.agents.age[slot]),
+                        "generation": int(self.agents.generation[slot]),
+                        "offspring_count": int(self.agents.offspring_count[slot]),
+                    },
+                )
+
+    def _append_event(self, event_type: str, metadata: dict[str, Any]) -> None:
+        self.events_log.append(
+            {"tick": self.tick, "event_type": event_type, "metadata": metadata}
+        )
+        if len(self.events_log) > 2000:
+            self.events_log = self.events_log[-1000:]
 
     def agent_decision_detail(self, agent_id: int) -> dict[str, Any] | None:
         slot = self.agents.slot_of_id(agent_id)
@@ -375,6 +442,12 @@ class SimulationEngine:
             float(np.mean(self.agents.energy[alive_mask])) if alive_count > 0 else 0.0
         )
         total_resource = float(np.sum(self.world.resources.quantity))
+        max_gen = int(np.max(self.agents.generation[alive_mask])) if alive_count > 0 else 0
+        distinct_lineages = (
+            int(np.unique(self.agents.root_lineage_id[alive_mask]).size)
+            if alive_count > 0
+            else 0
+        )
         return {
             "tick": self.tick,
             "alive_count": alive_count,
@@ -382,6 +455,10 @@ class SimulationEngine:
             "total_resource": round(total_resource, 4),
             "harvested_tick": round(self.last_harvested_total, 4),
             "cumulative_harvested": round(self.cumulative_harvested, 4),
+            "total_births": self.total_births,
+            "total_deaths": self.total_deaths,
+            "max_generation": max_gen,
+            "distinct_lineages": distinct_lineages,
         }
 
     def quantize_positions(self, coords: np.ndarray) -> np.ndarray:
@@ -404,6 +481,7 @@ class SimulationEngine:
                 "action": int(self.agents.current_action[slot]),
                 "group_id": int(self.agents.group_id[slot]),
                 "generation": int(self.agents.generation[slot]),
+                "lineage_id": int(self.agents.root_lineage_id[slot]),
             }
             for i, slot in enumerate(alive_slots.tolist())
         ]
@@ -439,11 +517,14 @@ class SimulationEngine:
         hasher = hashlib.sha256()
         hasher.update(self.tick.to_bytes(8, "little"))
         for arr in (
+            self.agents.id,
             self.agents.alive,
             self.agents.position,
             self.agents.velocity,
             self.agents.energy,
             self.agents.age,
+            self.agents.generation,
+            self.agents.weights,
             self.world.resources.quantity,
             self.pheromone.grid,
         ):

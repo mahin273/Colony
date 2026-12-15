@@ -118,26 +118,27 @@ def decide_actions(
 
     masked_scores = np.where(effective_legality, final_scores, -1e9)
     taus = np.maximum(0.0, agents.genes_behavior[alive_slots, 0])
-    chosen = np.empty(n_alive, dtype=np.int8)
 
-    for row in range(n_alive):
-        tau = float(taus[row])
-        row_scores = masked_scores[row]
-        if tau <= 1e-4:
-            chosen[row] = int(np.argmax(row_scores))
-        else:
-            probs = softmax(row_scores / tau)
-            legal_idx = np.flatnonzero(effective_legality[row])
-            if legal_idx.size == 0:
-                chosen[row] = int(ActionType.EXPLORE)
-                continue
-            legal_probs = probs[legal_idx]
-            prob_sum = float(np.sum(legal_probs))
-            if prob_sum <= 1e-12 or not np.isfinite(prob_sum):
-                chosen[row] = int(rng.choice(legal_idx))
-            else:
-                legal_probs = legal_probs / prob_sum
-                chosen[row] = int(rng.choice(legal_idx, p=legal_probs))
+    safe_taus = np.maximum(taus, 1e-4)[:, None]
+    scaled = masked_scores / safe_taus
+    shifted = scaled - np.max(scaled, axis=1, keepdims=True)
+    exp_scores = np.where(
+        effective_legality, np.exp(np.clip(shifted, -60.0, 0.0)), 0.0
+    )
+    prob_sums = np.sum(exp_scores, axis=1, keepdims=True)
+    fallback_probs = effective_legality / np.maximum(
+        1.0, np.sum(effective_legality, axis=1, keepdims=True)
+    )
+    probs = np.where(
+        prob_sums > 1e-12,
+        exp_scores / np.maximum(prob_sums, 1e-12),
+        fallback_probs,
+    )
+    cdf = np.cumsum(probs, axis=1)
+    u = rng.random((n_alive, 1))
+    sampled = np.argmax(cdf >= u, axis=1).astype(np.int8)
+    argmax_actions = np.argmax(masked_scores, axis=1).astype(np.int8)
+    chosen = np.where(taus <= 1e-4, argmax_actions, sampled).astype(np.int8)
 
     return DecisionBreakdown(
         alive_slots=alive_slots,
