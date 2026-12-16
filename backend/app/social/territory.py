@@ -78,7 +78,12 @@ class TerritoryInfluenceMap:
             if not np.any(grid):
                 del self.group_grids[gid]
 
-    def harvest_bonus_multiplier(self, position: np.ndarray, group_id: int) -> float:
+    def harvest_bonus_multiplier(
+        self,
+        position: np.ndarray,
+        group_id: int,
+        allied_groups: set[int] | None = None,
+    ) -> float:
         """Return harvest multiplier >= 1.0 when `group_id` holds dominant influence."""
         if group_id < 0 or self.max_bonus <= 0.0:
             return 1.0
@@ -90,8 +95,9 @@ class TerritoryInfluenceMap:
         if own_val <= 0.25:
             return 1.0
 
+        allies = allied_groups or set()
         for other_gid, other_grid in self.group_grids.items():
-            if other_gid != group_id and float(other_grid[cell]) >= own_val:
+            if other_gid != group_id and other_gid not in allies and float(other_grid[cell]) >= own_val:
                 return 1.0
 
         strength = min(1.0, own_val / 5.0)

@@ -35,6 +35,8 @@ class Group:
     stability: float = 1.0
     reputation: float = 0.5
     membership_policy: str = "trust_threshold"
+    org_structure: str = "leaderless"
+    leader_id: int | None = None
     historical_performance: float = 0.0
     join_count: int = 0
     leave_count: int = 0
@@ -62,6 +64,8 @@ class Group:
             "stability": round(float(self.stability), 4),
             "reputation": round(float(self.reputation), 4),
             "membership_policy": self.membership_policy,
+            "org_structure": self.org_structure,
+            "leader_id": self.leader_id,
             "historical_performance": round(float(self.historical_performance), 3),
             "join_count": self.join_count,
             "leave_count": self.leave_count,
@@ -78,6 +82,7 @@ class GroupManager:
     def __init__(self, dimensions: int, max_agents: int) -> None:
         self.dimensions = dimensions
         self.groups: dict[int, Group] = {}
+        self.alliances: set[tuple[int, int]] = set()
         self.next_group_id: int = 1
         self.low_contrib_streak = np.zeros(max_agents, dtype=np.int32)
 
@@ -192,6 +197,7 @@ class GroupManager:
                     member_slots=[slot, best_partner],
                     centroid=centroid.copy(),
                     membership_policy=social_cfg.membership_policy,
+                    org_structure=social_cfg.org_structure,
                 )
                 self.groups[gid] = grp
                 agents.group_id[slot] = gid
@@ -353,6 +359,7 @@ class GroupManager:
                     agents.group_id[s] = -1
                     self.low_contrib_streak[s] = 0
                 del self.groups[gid]
+                self.alliances = {pair for pair in self.alliances if gid not in pair}
                 events.append(
                     {
                         "tick": tick,
@@ -363,6 +370,100 @@ class GroupManager:
                         },
                     }
                 )
+        return events
+
+    def allied_ids(self, group_id: int) -> set[int]:
+        out: set[int] = set()
+        for a, b in self.alliances:
+            if a == group_id:
+                out.add(b)
+            elif b == group_id:
+                out.add(a)
+        return out
+
+    def process_merges_and_alliances(
+        self,
+        agents: AgentState,
+        memory: AgentMemory,
+        social_cfg: SocialConfig,
+        tick: int,
+    ) -> list[dict[str, Any]]:
+        """Process voluntary group merging and inter-group alliances."""
+        if (not social_cfg.merge_groups_enabled and not social_cfg.alliances_enabled) or len(
+            self.groups
+        ) < 2:
+            return []
+
+        events: list[dict[str, Any]] = []
+        gids = sorted(self.groups.keys())
+        merged_away: set[int] = set()
+
+        for i in range(len(gids)):
+            ga_id = gids[i]
+            if ga_id in merged_away or ga_id not in self.groups:
+                continue
+            ga = self.groups[ga_id]
+            for j in range(i + 1, len(gids)):
+                gb_id = gids[j]
+                if gb_id in merged_away or gb_id not in self.groups:
+                    continue
+                gb = self.groups[gb_id]
+                dist = float(
+                    np.linalg.norm(
+                        ga.centroid[: self.dimensions] - gb.centroid[: self.dimensions]
+                    )
+                )
+                if dist > social_cfg.merge_distance:
+                    continue
+
+                pair_trusts = [
+                    mean_trust_with_group(memory, agents, s_b, ga.member_slots)
+                    for s_b in gb.member_slots
+                ]
+                inter_trust = float(np.mean(pair_trusts)) if pair_trusts else 0.5
+
+                if (
+                    social_cfg.merge_groups_enabled
+                    and inter_trust >= social_cfg.merge_trust_threshold
+                    and (len(ga.member_slots) + len(gb.member_slots))
+                    <= social_cfg.merge_max_size
+                ):
+                    keep, drop = (ga, gb) if len(ga.member_slots) >= len(gb.member_slots) else (gb, ga)
+                    for s in drop.member_slots:
+                        agents.group_id[s] = keep.id
+                        keep.member_slots.append(s)
+                    keep.shared_pool += drop.shared_pool
+                    keep.heavy_wins += drop.heavy_wins
+                    keep.historical_performance += drop.historical_performance
+                    del self.groups[drop.id]
+                    self.alliances = {p for p in self.alliances if drop.id not in p}
+                    merged_away.add(drop.id)
+                    events.append(
+                        {
+                            "tick": tick,
+                            "event_type": "group_merged",
+                            "metadata": {
+                                "kept_group_id": keep.id,
+                                "merged_group_id": drop.id,
+                                "new_size": len(keep.member_slots),
+                            },
+                        }
+                    )
+                    if drop.id == ga_id:
+                        break
+                    continue
+
+                if social_cfg.alliances_enabled and inter_trust >= social_cfg.alliance_trust_threshold:
+                    pair = (min(ga_id, gb_id), max(ga_id, gb_id))
+                    if pair not in self.alliances:
+                        self.alliances.add(pair)
+                        events.append(
+                            {
+                                "tick": tick,
+                                "event_type": "alliance_formed",
+                                "metadata": {"group_a": pair[0], "group_b": pair[1]},
+                            }
+                        )
         return events
 
     def share_food_memory(
@@ -397,10 +498,17 @@ class GroupManager:
                             rec_slot, pos, est_qty * freshness, tick
                         )
 
-    def update_derived_stats(self, agents: AgentState, memory: AgentMemory) -> None:
+    def update_derived_stats(
+        self,
+        agents: AgentState,
+        memory: AgentMemory,
+        org_structure: str | None = None,
+    ) -> None:
         for grp in self.groups.values():
             if not grp.member_slots:
                 continue
+            if org_structure is not None:
+                grp.org_structure = org_structure
             positions = agents.position[grp.member_slots]
             centroid = np.mean(positions, axis=0)
             grp.centroid = centroid
@@ -418,3 +526,15 @@ class GroupManager:
             grp.reputation = float(
                 np.clip(0.6 * internal_trust + 0.4 * grp.stability, 0.0, 1.0)
             )
+            if grp.org_structure in ("centralized", "representative"):
+                best_slot = max(
+                    grp.member_slots,
+                    key=lambda s: (
+                        float(agents.contribution_ema[s]),
+                        float(agents.lifetime_energy[s]),
+                        -int(agents.id[s]),
+                    ),
+                )
+                grp.leader_id = int(agents.id[best_slot])
+            else:
+                grp.leader_id = None
