@@ -39,6 +39,56 @@ class SimulationDatabase:
                 )
                 """
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS experiments (
+                    id TEXT PRIMARY KEY,
+                    scenario_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    question TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    result_json TEXT NOT NULL
+                )
+                """
+            )
+
+    def save_experiment(self, record: dict[str, Any]) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO experiments
+                    (id, scenario_id, name, question, status, result_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(record["id"]),
+                    str(record["scenario_id"]),
+                    str(record["name"]),
+                    str(record["question"]),
+                    str(record["status"]),
+                    json.dumps(record["result"]),
+                ),
+            )
+
+    def load_experiments(self) -> dict[str, dict[str, Any]]:
+        cur = self._conn.execute(
+            "SELECT id, scenario_id, name, question, status, result_json FROM experiments"
+        )
+        out: dict[str, dict[str, Any]] = {}
+        for row in cur.fetchall():
+            out[str(row["id"])] = {
+                "id": str(row["id"]),
+                "scenario_id": str(row["scenario_id"]),
+                "name": str(row["name"]),
+                "question": str(row["question"]),
+                "status": str(row["status"]),
+                "result": json.loads(row["result_json"]),
+            }
+        return out
+
+    def delete_experiment(self, exp_id: str) -> None:
+        with self._conn:
+            self._conn.execute("DELETE FROM experiments WHERE id = ?", (exp_id,))
 
     def record_metrics(
         self, simulation_id: str, tick: int, metrics: dict[str, Any]

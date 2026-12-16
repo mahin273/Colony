@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
+import os
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,16 +10,26 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.experiments import router as experiments_router
 from app.api.simulations import router as simulations_router
 from app.simulation.manager import SimulationManager
+from app.storage.database import SimulationDatabase
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.sim_manager = SimulationManager()
-    app.state.experiment_store = {}
+    db_path = os.environ.get("COLONY_DB_PATH")
+    if db_path:
+        db = SimulationDatabase(db_path)
+        app.state.db = db
+        app.state.experiment_store = db.load_experiments()
+    else:
+        app.state.db = None
+        app.state.experiment_store = {}
     try:
         yield
     finally:
         await app.state.sim_manager.shutdown()
+        if app.state.db is not None:
+            app.state.db.close()
 
 
 def create_app() -> FastAPI:

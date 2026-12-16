@@ -20,6 +20,12 @@ class InterventionRequest(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
 
 
+class ReplayRequest(BaseModel):
+    config: SimulationConfig
+    target_tick: int = Field(ge=0, le=200000)
+    interventions: list[dict[str, Any]] = Field(default_factory=list)
+
+
 def get_manager(request: Request) -> SimulationManager:
     return request.app.state.sim_manager
 
@@ -182,6 +188,33 @@ def get_simulation_highlights(
 ) -> list[dict[str, Any]]:
     sim = _get_or_404(manager, sim_id)
     return sim.engine.highlights
+
+
+@router.get("/api/simulations/{sim_id}/replay")
+def export_simulation_replay(
+    sim_id: str,
+    manager: SimulationManager = Depends(get_manager),
+) -> dict[str, Any]:
+    from app.simulation.replay import export_replay_trace
+
+    sim = _get_or_404(manager, sim_id)
+    return export_replay_trace(sim.engine)
+
+
+@router.post("/api/simulations/replay")
+def replay_simulation_endpoint(
+    body: ReplayRequest,
+    manager: SimulationManager = Depends(get_manager),
+) -> dict[str, Any]:
+    from app.simulation.replay import replay_simulation
+
+    engine = replay_simulation(body.config, body.target_tick, body.interventions)
+    sim = manager.register_existing(engine)
+    return {
+        "id": sim.id,
+        "state_hash": engine.state_hash(),
+        "snapshot": engine.snapshot(sim_id=sim.id, status=sim.status),
+    }
 
 
 @router.get("/api/simulations/{sim_id}/agents/{agent_id}")
