@@ -20,6 +20,7 @@ const LAYER_LABELS: { key: keyof LayerVisibility; label: string }[] = [
   { key: "pheromone", label: "Pheromone Cloud" },
   { key: "territory", label: "Territory Grid" },
   { key: "obstacles", label: "Obstacles" },
+  { key: "hazards", label: "Hazards" },
   { key: "shadows", label: "Ground Shadows" },
   { key: "bounds", label: "World Bounds" },
   { key: "grid", label: "Floor Grid" },

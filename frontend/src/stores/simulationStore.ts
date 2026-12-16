@@ -11,6 +11,7 @@ import type {
   SimulationMetrics,
   SimulationSnapshot,
   WorldAgent,
+  WorldHazard,
   WorldObstacle,
   WorldPheromone,
   WorldResource,
@@ -30,6 +31,7 @@ interface SimulationStore {
   resources: WorldResource[];
   groups: GroupSummary[];
   obstacles: WorldObstacle[];
+  hazards: WorldHazard[];
   pheromones: WorldPheromone[];
   territories: WorldTerritory[];
   events: SimEvent[];
@@ -123,6 +125,10 @@ function applySnapshot(snap: SimulationSnapshot) {
     const [x, y, z] = dequantize(o.pos, worldSize, snap.dimensions);
     return { id: o.id, kind: o.kind, x, y, z, radius: o.radius };
   });
+  const hazards: WorldHazard[] = (snap.hazards ?? []).map((h) => {
+    const [x, y, z] = dequantize(h.pos, worldSize, snap.dimensions);
+    return { id: h.id, x, y, z, radius: h.radius };
+  });
   const pheromones: WorldPheromone[] = (snap.pheromones ?? []).map((p) => {
     const [x, y, z] = dequantize(p.pos, worldSize, snap.dimensions);
     return { x, y, z, intensity: p.intensity };
@@ -139,6 +145,7 @@ function applySnapshot(snap: SimulationSnapshot) {
     resources,
     groups: snap.groups ?? [],
     obstacles,
+    hazards,
     pheromones,
     territories,
     events: snap.events ?? [],
@@ -182,6 +189,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   resources: [],
   groups: [],
   obstacles: [],
+  hazards: [],
   pheromones: [],
   territories: [],
   events: [],
@@ -196,6 +204,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
     pheromone: true,
     territory: true,
     obstacles: true,
+    hazards: true,
     shadows: true,
     bounds: true,
     grid: true,

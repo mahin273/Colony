@@ -30,6 +30,8 @@ export interface GroupSummary {
   stability: number;
   reputation: number;
   membership_policy: string;
+  org_structure?: string;
+  leader_id?: number | null;
   historical_performance: number;
   join_count: number;
   leave_count: number;
@@ -42,6 +44,12 @@ export interface GroupSummary {
 export interface QuantizedObstacle {
   id: number;
   kind: string;
+  pos: number[];
+  radius: number;
+}
+
+export interface QuantizedHazard {
+  id: number;
   pos: number[];
   radius: number;
 }
@@ -109,7 +117,9 @@ export interface SimulationSnapshot {
   agents: QuantizedAgent[];
   resources: QuantizedResource[];
   groups?: GroupSummary[];
+  alliances?: number[][];
   obstacles?: QuantizedObstacle[];
+  hazards?: QuantizedHazard[];
   pheromones?: QuantizedPheromone[];
   territories?: QuantizedTerritory[];
   events?: SimEvent[];
@@ -145,6 +155,14 @@ export interface WorldResource {
 export interface WorldObstacle {
   id: number;
   kind: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
+export interface WorldHazard {
+  id: number;
   x: number;
   y: number;
   z: number;
@@ -230,6 +248,7 @@ export interface LayerVisibility {
   pheromone: boolean;
   territory: boolean;
   obstacles: boolean;
+  hazards: boolean;
   shadows: boolean;
   bounds: boolean;
   grid: boolean;

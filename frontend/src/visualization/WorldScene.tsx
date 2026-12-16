@@ -8,6 +8,7 @@ import type {
   AgentColorMode,
   GroupSummary,
   WorldAgent,
+  WorldHazard,
   WorldObstacle,
   WorldPheromone,
   WorldResource,
@@ -275,6 +276,19 @@ function ObstaclesMesh({ obstacles }: { obstacles: WorldObstacle[] }) {
   );
 }
 
+function HazardsMesh({ hazards }: { hazards: WorldHazard[] }) {
+  return (
+    <>
+      {hazards.map((h) => (
+        <mesh key={h.id} position={[h.x, h.z, h.y]}>
+          <octahedronGeometry args={[h.radius * 0.45, 0]} />
+          <meshStandardMaterial color="#dc2626" emissive="#991b1b" emissiveIntensity={0.6} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
 function WorldBounds({ size }: { size: [number, number, number] }) {
   const [sx, sy, sz] = size;
   const boxGeo = useMemo(() => new THREE.BoxGeometry(sx, sz, sy), [sx, sy, sz]);
@@ -337,6 +351,7 @@ export function WorldScene() {
   const resources = useSimulationStore((s) => s.resources);
   const groups = useSimulationStore((s) => s.groups);
   const obstacles = useSimulationStore((s) => s.obstacles);
+  const hazards = useSimulationStore((s) => s.hazards);
   const pheromones = useSimulationStore((s) => s.pheromones);
   const territories = useSimulationStore((s) => s.territories);
   const layers = useSimulationStore((s) => s.layers);
@@ -379,6 +394,7 @@ export function WorldScene() {
         {layers.pheromone && <PheromoneCloud pheromones={pheromones} />}
         {layers.groupHulls && <GroupHulls groups={groups} selectedGroupId={selectedGroupId} />}
         {layers.obstacles && <ObstaclesMesh obstacles={obstacles} />}
+        {layers.hazards && <HazardsMesh hazards={hazards} />}
         {layers.resources && <ResourcesMesh resources={resources} />}
         {layers.heavyRings && <HeavyProgressRings resources={resources} />}
         {layers.shadows && <ShadowsMesh agents={agents} />}
