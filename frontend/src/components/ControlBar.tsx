@@ -2,7 +2,13 @@ import { useSimulationStore } from "../stores/simulationStore";
 
 const SPEED_PRESETS = [0.25, 0.5, 1, 2, 5, 10];
 
-export function ControlBar() {
+export function ControlBar({
+  workspaceMode,
+  onChangeWorkspaceMode,
+}: {
+  workspaceMode: "observatory" | "research";
+  onChangeWorkspaceMode: (mode: "observatory" | "research") => void;
+}) {
   const status = useSimulationStore((s) => s.status);
   const connected = useSimulationStore((s) => s.connected);
   const error = useSimulationStore((s) => s.error);
@@ -25,9 +31,28 @@ export function ControlBar() {
           <span className="font-mono text-base font-semibold tracking-tight text-sky-400">
             colony.exe
           </span>
-          <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
-            Phase 1
-          </span>
+          <div className="flex rounded border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+            <button
+              onClick={() => onChangeWorkspaceMode("observatory")}
+              className={`rounded px-2 py-0.5 font-medium ${
+                workspaceMode === "observatory"
+                  ? "bg-sky-600 text-white"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Observatory
+            </button>
+            <button
+              onClick={() => onChangeWorkspaceMode("research")}
+              className={`rounded px-2 py-0.5 font-medium ${
+                workspaceMode === "research"
+                  ? "bg-sky-600 text-white"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Research Lab
+            </button>
+          </div>
         </div>
 
         <span
