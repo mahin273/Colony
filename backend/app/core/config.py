@@ -33,6 +33,14 @@ class WorldConfig(BaseModel):
     pheromone_cell_size: float = Field(default=50.0, gt=0.0)
     pheromone_decay: float = Field(default=0.985, ge=0.0, le=1.0)
     pheromone_diffusion: float = Field(default=0.05, ge=0.0, le=1.0)
+    hazards_enabled: bool = False
+    hazard_count: int = Field(default=4, ge=0)
+    hazard_radius: float = Field(default=35.0, gt=0.0)
+    hazard_damage: float = Field(default=0.25, ge=0.0)
+    hazard_speed: float = Field(default=3.2, ge=0.0)
+    communication_enabled: bool = False
+    comm_range: float = Field(default=130.0, gt=0.0)
+    comm_interference: float = Field(default=0.0, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def validate_size_matches_dimensions(self) -> "WorldConfig":
@@ -89,6 +97,9 @@ class DecisionConfig(BaseModel):
     energy_reserve: float = Field(default=5.0, ge=0.0)
     hidden_layers: tuple[int, int] = (32, 16)
     instincts_enabled: tuple[str, ...] = DEFAULT_INSTINCTS
+    hybrid_rl_enabled: bool = False
+    rl_lr: float = Field(default=0.01, gt=0.0)
+    recurrent_memory_enabled: bool = False
 
     @model_validator(mode="after")
     def sync_legacy_flag(self) -> "DecisionConfig":
@@ -142,6 +153,13 @@ class SocialConfig(BaseModel):
     territory_cell_size: float = Field(default=100.0, gt=0.0)
     territory_decay: float = Field(default=0.99, ge=0.0, le=1.0)
     territory_bonus_max: float = Field(default=0.15, ge=0.0, le=1.0)
+    org_structure: Literal["leaderless", "centralized", "distributed", "representative"] = "leaderless"
+    merge_groups_enabled: bool = False
+    merge_distance: float = Field(default=120.0, gt=0.0)
+    merge_trust_threshold: float = Field(default=0.52, ge=0.0, le=1.0)
+    merge_max_size: int = Field(default=12, ge=2)
+    alliances_enabled: bool = False
+    alliance_trust_threshold: float = Field(default=0.58, ge=0.0, le=1.0)
 
 
 class EnvironmentConfig(BaseModel):

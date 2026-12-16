@@ -26,6 +26,8 @@ class DecisionBreakdown:
     move_intensity: np.ndarray
     pheromone_gate: np.ndarray
     extra_share_frac: np.ndarray
+    message_payload: np.ndarray
+    message_gate: np.ndarray
 
 
 def decide_actions(
@@ -35,6 +37,7 @@ def decide_actions(
     decision_cfg: DecisionConfig,
     dimensions: int,
     rng: np.random.Generator,
+    communication_enabled: bool = False,
 ) -> DecisionBreakdown:
     """Combine instinct base scores and NN modulation to sample discrete actions."""
     alive_slots = np.flatnonzero(agents.alive)
@@ -51,6 +54,8 @@ def decide_actions(
             move_intensity=np.empty(0, dtype=np.float64),
             pheromone_gate=np.empty(0, dtype=np.float64),
             extra_share_frac=np.empty(0, dtype=np.float64),
+            message_payload=np.empty(0, dtype=np.float64),
+            message_gate=np.empty(0, dtype=np.float64),
         )
 
     arm = decision_cfg.arm
@@ -60,6 +65,8 @@ def decide_actions(
     move_intensity = np.ones(n_alive, dtype=np.float64)
     pheromone_gate = np.zeros(n_alive, dtype=np.float64)
     extra_share_frac = np.zeros(n_alive, dtype=np.float64)
+    message_payload = np.zeros(n_alive, dtype=np.float64)
+    message_gate = np.zeros(n_alive, dtype=np.float64)
 
     if arm == "random":
         # Unguided random baseline (R0): uniform over executable Phase-1/2 actions without instincts.
@@ -84,11 +91,14 @@ def decide_actions(
             move_intensity=move_intensity,
             pheromone_gate=pheromone_gate,
             extra_share_frac=extra_share_frac,
+            message_payload=message_payload,
+            message_gate=message_gate,
         )
 
     if arm in ("hybrid", "hybrid_frozen", "pure_nn", "pure_nn_bc"):
-        obs_dim = observation_dim(dimensions)
-        layer_sizes = (obs_dim, *decision_cfg.hidden_layers, 12)
+        obs_dim = observation_dim(dimensions, communication_enabled=communication_enabled)
+        out_dim = 14 if communication_enabled else 12
+        layer_sizes = (obs_dim, *decision_cfg.hidden_layers, out_dim)
         activations = ("tanh", "tanh", "tanh")
         nn_out = batched_forward(
             observations,
@@ -100,6 +110,9 @@ def decide_actions(
         move_intensity = 0.5 * (nn_out[:, 9] + 1.0)
         pheromone_gate = np.maximum(0.0, nn_out[:, 10])
         extra_share_frac = 0.5 * (nn_out[:, 11] + 1.0)
+        if communication_enabled:
+            message_payload = nn_out[:, 12]
+            message_gate = np.maximum(0.0, nn_out[:, 13])
 
     if arm in ("pure_nn", "pure_nn_bc"):
         final_scores = modulation.copy()
@@ -150,4 +163,6 @@ def decide_actions(
         move_intensity=move_intensity,
         pheromone_gate=pheromone_gate,
         extra_share_frac=extra_share_frac,
+        message_payload=message_payload,
+        message_gate=message_gate,
     )

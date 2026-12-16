@@ -77,6 +77,9 @@ class AgentState:
         self.current_action = np.zeros(capacity, dtype=np.int8)
         self.last_reward = np.zeros(capacity, dtype=np.float64)
         self.contribution_ema = np.zeros(capacity, dtype=np.float64)
+        self.comm_signals = np.zeros((capacity, 4), dtype=np.float64)
+        self.comm_gate = np.zeros(capacity, dtype=np.float64)
+        self.recurrent_state = np.zeros((capacity, 8), dtype=np.float64)
 
     @classmethod
     def spawn_initial(

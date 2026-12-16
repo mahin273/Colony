@@ -52,6 +52,10 @@ export function GroupInspector() {
                 <span>Rep: {selected.reputation.toFixed(2)}</span>
                 <span>Heavy Wins: {selected.heavy_wins}</span>
                 <span>Cheaters: {(selected.cheater_ratio * 100).toFixed(0)}%</span>
+                {selected.org_structure && <span>Org: {selected.org_structure}</span>}
+                {selected.leader_id !== undefined && selected.leader_id !== null && (
+                  <span>Leader: #{selected.leader_id}</span>
+                )}
               </div>
               <div className="flex flex-wrap gap-1">
                 {selected.member_ids.slice(0, 8).map((mid) => (
