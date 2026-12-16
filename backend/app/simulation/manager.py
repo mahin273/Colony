@@ -41,6 +41,17 @@ class SimulationManager:
         self._simulations[sim_id] = managed
         return managed
 
+    def register_existing(self, engine: SimulationEngine) -> ManagedSimulation:
+        sim_id = uuid4().hex[:12]
+        managed = ManagedSimulation(
+            id=sim_id,
+            config=engine.config,
+            engine=engine,
+            status="paused" if engine.tick > 0 else "idle",
+        )
+        self._simulations[sim_id] = managed
+        return managed
+
     def list_all(self) -> list[dict[str, Any]]:
         return [
             {

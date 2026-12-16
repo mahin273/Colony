@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ControlBar } from "./components/ControlBar";
 import { GodModePanel } from "./components/GodModePanel";
 import { GroupInspector } from "./components/GroupInspector";
+import { ResearchPlatform } from "./components/ResearchPlatform";
 import { StatisticsPanel } from "./components/StatisticsPanel";
 import { TimelinePanel } from "./components/TimelinePanel";
 import { AgentInspector } from "./inspectors/AgentInspector";
@@ -28,6 +29,7 @@ const LAYER_LABELS: { key: keyof LayerVisibility; label: string }[] = [
 type SidebarTab = "overview" | "agent" | "timeline" | "stats" | "god";
 
 export function App() {
+  const [workspaceMode, setWorkspaceMode] = useState<"observatory" | "research">("observatory");
   const [tab, setTab] = useState<SidebarTab>("overview");
   const initSimulation = useSimulationStore((s) => s.initSimulation);
   const disconnect = useSimulationStore((s) => s.disconnect);
@@ -53,9 +55,15 @@ export function App() {
 
   return (
     <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
-      <ControlBar />
+      <ControlBar
+        workspaceMode={workspaceMode}
+        onChangeWorkspaceMode={setWorkspaceMode}
+      />
 
-      <main className="flex min-h-0 flex-1">
+      {workspaceMode === "research" ? (
+        <ResearchPlatform onSwitchToObservatory={() => setWorkspaceMode("observatory")} />
+      ) : (
+        <main className="flex min-h-0 flex-1">
         <section className="min-w-0 flex-1">
           <WorldScene />
         </section>
@@ -156,6 +164,7 @@ export function App() {
           </div>
         </aside>
       </main>
+      )}
     </div>
   );
 }
