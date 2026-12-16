@@ -17,7 +17,9 @@ from app.core.random import RNGStreams
 from app.evolution.diversity import compute_diversity_metrics
 from app.evolution.reproduction import resolve_continuous_reproduction
 from app.neural.network import NeuralNetwork, compute_param_count
+from app.neural.rl import apply_within_lifetime_rl
 from app.simulation.environment import EnvironmentManager
+from app.simulation.hazards import HazardSystem
 from app.simulation.pheromone import PheromoneGrid
 from app.simulation.world import ResourceType, World
 from app.social.competition import HeavyNodeContestTracker
@@ -41,8 +43,12 @@ class SimulationEngine:
             diffusion=self.config.world.pheromone_diffusion,
         )
 
-        obs_dim = observation_dim(self.world.dimensions)
-        layer_sizes = (obs_dim, *self.config.decision.hidden_layers, 12)
+        obs_dim = observation_dim(
+            self.world.dimensions,
+            communication_enabled=self.config.world.communication_enabled,
+        )
+        out_dim = 14 if self.config.world.communication_enabled else 12
+        layer_sizes = (obs_dim, *self.config.decision.hidden_layers, out_dim)
         uses_nn = self.config.decision.arm in (
             "hybrid",
             "hybrid_frozen",
@@ -74,6 +80,7 @@ class SimulationEngine:
             heavy_effort_required=self.config.social.heavy_effort_required
         )
         self.environment = EnvironmentManager(self.config.environment, self.world)
+        self.hazards = HazardSystem(self.world, self.rng.events)
         self.territory = TerritoryInfluenceMap(
             self.world.size,
             cell_size=self.config.social.territory_cell_size,
@@ -128,6 +135,7 @@ class SimulationEngine:
         alive_mask = self.agents.alive
         if np.any(alive_mask):
             self.memory.decay_food(alive_mask)
+            self.memory.decay_danger(alive_mask, self.tick)
             self.ticks_since_food[alive_mask] += 1
             self.agents.last_reward[alive_mask] = 0.0
 
@@ -144,6 +152,12 @@ class SimulationEngine:
                     update_memory=True,
                     group_manager=self.group_manager,
                 )
+                if self.config.decision.recurrent_memory_enabled:
+                    slots_a = cache.alive_slots
+                    self.agents.recurrent_state[slots_a] = (
+                        0.7 * self.agents.recurrent_state[slots_a]
+                        + 0.3 * np.tanh(obs[:, :8])
+                    )
                 instincts = evaluate_instincts(
                     agents=self.agents,
                     memory=self.memory,
@@ -164,8 +178,11 @@ class SimulationEngine:
                     decision_cfg=self.config.decision,
                     dimensions=self.world.dimensions,
                     rng=self.rng.decisions,
+                    communication_enabled=self.config.world.communication_enabled,
                 )
                 self.last_decision_breakdown = breakdown
+                if self.config.world.communication_enabled:
+                    self._update_comm_signals(breakdown)
                 self._apply_action_velocities(breakdown, instincts, cache.pheromone_gradient)
                 resting_mask = self._resting_mask(alive_mask, breakdown)
             else:
@@ -173,6 +190,10 @@ class SimulationEngine:
                 resting_mask = np.zeros_like(alive_mask)
 
             path_costs = self._resolve_movement(alive_mask)
+            for evt in self.hazards.step(
+                self.world, self.agents, self.memory, self.tick, self.rng.events
+            ):
+                self._append_event(evt["event_type"], evt["metadata"])
             solo_harvest = self._resolve_harvesting(alive_mask)
             heavy_harvest, heavy_events = self.heavy_tracker.step(
                 world=self.world,
@@ -194,6 +215,13 @@ class SimulationEngine:
             if breakdown is not None:
                 self._resolve_social_step(breakdown)
                 self._deposit_pheromones(breakdown)
+                if self.config.decision.hybrid_rl_enabled:
+                    apply_within_lifetime_rl(
+                        self.agents,
+                        breakdown.alive_slots,
+                        breakdown.chosen_actions,
+                        rl_lr=self.config.decision.rl_lr,
+                    )
                 for slot in breakdown.alive_slots.tolist():
                     self.memory.record_action(
                         slot,
@@ -220,7 +248,13 @@ class SimulationEngine:
                     self.agents.position[alive_now],
                     self.agents.group_id[alive_now],
                 )
-            self.group_manager.update_derived_stats(self.agents, self.memory)
+            self.group_manager.update_derived_stats(
+                self.agents, self.memory, org_structure=self.config.social.org_structure
+            )
+            for evt in self.group_manager.process_merges_and_alliances(
+                self.agents, self.memory, self.config.social, self.tick
+            ):
+                self._append_event(evt["event_type"], evt["metadata"])
         else:
             self.last_harvested_total = 0.0
             self.last_decision_breakdown = None
@@ -354,6 +388,10 @@ class SimulationEngine:
                 self.agents.velocity[slot] = 0.0
                 continue
 
+            if action == int(ActionType.FLEE) and instincts.has_flee_vector[row]:
+                self.agents.velocity[slot] = instincts.flee_vectors[row] * speed
+                continue
+
             if action == int(ActionType.SEEK_FOOD) and instincts.has_food_target[row]:
                 self._steer_toward(slot, instincts.food_targets[row], speed)
                 continue
@@ -396,6 +434,18 @@ class SimulationEngine:
             self.agents.velocity[slot] = (delta / dist) * min(speed, dist)
         else:
             self.agents.velocity[slot] = 0.0
+
+    def _update_comm_signals(self, breakdown: DecisionBreakdown) -> None:
+        slots = breakdown.alive_slots
+        self.agents.comm_gate[slots] = breakdown.message_gate
+        self.agents.comm_signals[slots, 0] = breakdown.message_payload
+        self.agents.comm_signals[slots, 1] = np.where(
+            self.agents.group_id[slots] >= 0, 1.0, 0.0
+        )
+        self.agents.comm_signals[slots, 2] = np.clip(
+            self.agents.energy[slots] / self.config.population.energy_max, 0.0, 1.0
+        )
+        self.agents.comm_signals[slots, 3] = np.tanh(self.agents.last_reward[slots] / 10.0)
 
     def _deposit_pheromones(self, breakdown: DecisionBreakdown) -> None:
         if not self.config.world.pheromone_enabled:
@@ -487,7 +537,9 @@ class SimulationEngine:
                 bonus_mult = 1.0
                 if grp is not None and self.config.social.territory_enabled:
                     bonus_mult = self.territory.harvest_bonus_multiplier(
-                        res.positions[ridx], gid
+                        res.positions[ridx],
+                        gid,
+                        allied_groups=self.group_manager.allied_ids(gid),
                     )
                     self.territory.record_harvest(res.positions[ridx], gid)
                 credited_total = amount * bonus_mult
@@ -703,7 +755,11 @@ class SimulationEngine:
         slot = self.agents.slot_of_id(agent_id)
         if slot is None:
             return None
-        obs_dim = observation_dim(self.world.dimensions)
+        obs_dim = observation_dim(
+            self.world.dimensions,
+            communication_enabled=self.config.world.communication_enabled,
+        )
+        out_dim = 14 if self.config.world.communication_enabled else 12
         if self.agents.weight_count == 0:
             return {
                 "agent_id": agent_id,
@@ -733,7 +789,7 @@ class SimulationEngine:
             else np.zeros(obs_dim, dtype=np.float64)
         )
 
-        layer_sizes = (obs_dim, *self.config.decision.hidden_layers, 12)
+        layer_sizes = (obs_dim, *self.config.decision.hidden_layers, out_dim)
         net = NeuralNetwork(
             layer_sizes=layer_sizes,
             activations=("tanh", "tanh", "tanh"),
@@ -928,6 +984,18 @@ class SimulationEngine:
                         }
                     )
 
+        hazards_payload = []
+        if self.hazards.count > 0:
+            q_haz = self.quantize_positions(self.hazards.positions)
+            for i in range(self.hazards.count):
+                hazards_payload.append(
+                    {
+                        "id": i,
+                        "pos": q_haz[i].tolist(),
+                        "radius": round(float(self.config.world.hazard_radius), 2),
+                    }
+                )
+
         return {
             "type": "simulation_snapshot",
             "simulation_id": sim_id,
@@ -938,7 +1006,9 @@ class SimulationEngine:
             "agents": agents_payload,
             "resources": resources_payload,
             "groups": groups_payload,
+            "alliances": [list(pair) for pair in sorted(self.group_manager.alliances)],
             "obstacles": obstacles_payload,
+            "hazards": hazards_payload,
             "pheromones": pheromones_payload,
             "territories": territories_payload,
             "events": self.events_log[-30:],

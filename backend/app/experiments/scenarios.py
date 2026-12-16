@@ -348,6 +348,40 @@ def build_experiment_g() -> ExperimentSpec:
     )
 
 
+def build_experiment_h() -> ExperimentSpec:
+    """Experiment H: Extensions (Leadership Structures, Communication, Hazards)."""
+    conditions: list[tuple[str, SimulationConfig]] = []
+    for org in ("leaderless", "centralized", "representative", "distributed"):
+        conditions.append(
+            (
+                f"org_{org}",
+                SimulationConfig(
+                    name=f"org_{org}",
+                    world=WorldConfig(
+                        size=(700.0, 700.0, 210.0),
+                        perception_radius=120.0,
+                        communication_enabled=True,
+                        hazards_enabled=True,
+                        hazard_count=3,
+                    ),
+                    population=PopulationConfig(initial=60, max=120),
+                    social=SocialConfig(
+                        org_structure=org,  # type: ignore[arg-type]
+                        merge_groups_enabled=True,
+                        alliances_enabled=True,
+                    ),
+                ),
+            )
+        )
+    return ExperimentSpec(
+        id="exp_h",
+        name="Experiment H: Extensions (Org, Comms, Alliances, Hazards)",
+        question="How do leadership structures, alliances, communication, and hazards affect group survival?",
+        conditions=conditions,
+        default_ticks=300,
+    )
+
+
 SCENARIO_BUILDERS = {
     "exp_0": build_experiment_0,
     "exp_a": build_experiment_a,
@@ -357,6 +391,7 @@ SCENARIO_BUILDERS = {
     "exp_e": build_experiment_e,
     "exp_f": build_experiment_f,
     "exp_g": build_experiment_g,
+    "exp_h": build_experiment_h,
 }
 
 

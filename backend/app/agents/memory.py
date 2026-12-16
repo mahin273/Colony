@@ -182,3 +182,53 @@ class AgentMemory:
         self.action_history[slot, ptr, 0] = float(action)
         self.action_history[slot, ptr, 1] = float(reward)
         self.history_ptr[slot] = (ptr + 1) % HISTORY_SLOTS
+
+    def record_danger(
+        self, slot: int, position: np.ndarray, severity: float, tick: int
+    ) -> None:
+        d = self.dimensions
+        entries = self.danger[slot]
+        target = 0
+        oldest = float("inf")
+        for i in range(DANGER_SLOTS):
+            if entries[i, d + 1] < 0.0:
+                target = i
+                break
+            if entries[i, d + 1] < oldest:
+                oldest = entries[i, d + 1]
+                target = i
+        entries[target, :d] = position
+        entries[target, d] = severity
+        entries[target, d + 1] = float(tick)
+
+    def decay_danger(self, alive_mask: np.ndarray, tick: int, max_age: int = 80) -> None:
+        if not np.any(alive_mask):
+            return
+        d = self.dimensions
+        for slot in np.flatnonzero(alive_mask).tolist():
+            for i in range(DANGER_SLOTS):
+                seen = self.danger[slot, i, d + 1]
+                if seen >= 0.0 and (tick - seen) > max_age:
+                    self.danger[slot, i].fill(0.0)
+                    self.danger[slot, i, d + 1] = -1.0
+
+    def nearest_danger(
+        self, slot: int, position: np.ndarray, tick: int, max_age: int = 60
+    ) -> tuple[np.ndarray, float] | None:
+        d = self.dimensions
+        entries = self.danger[slot]
+        best_dist = float("inf")
+        best_pos: np.ndarray | None = None
+        best_sev = 0.0
+        for i in range(DANGER_SLOTS):
+            seen = entries[i, d + 1]
+            if seen < 0.0 or (tick - seen) > max_age:
+                continue
+            dist = float(np.linalg.norm(entries[i, :d] - position))
+            if dist < best_dist:
+                best_dist = dist
+                best_pos = entries[i, :d].copy()
+                best_sev = float(entries[i, d])
+        if best_pos is None:
+            return None
+        return best_pos, best_sev

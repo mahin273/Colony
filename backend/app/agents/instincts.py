@@ -29,6 +29,8 @@ class InstinctOutput:
     has_food_target: np.ndarray  # (A,) bool
     heavy_targets: np.ndarray  # (A, D)
     has_heavy_target: np.ndarray  # (A,) bool
+    flee_vectors: np.ndarray  # (A, D)
+    has_flee_vector: np.ndarray  # (A,) bool
 
 
 def compute_path_cost(
@@ -89,6 +91,8 @@ def evaluate_instincts(
     has_food_target = np.zeros(n_alive, dtype=bool)
     heavy_targets = np.zeros((n_alive, dims), dtype=np.float64)
     has_heavy_target = np.zeros(n_alive, dtype=bool)
+    flee_vectors = np.zeros((n_alive, dims), dtype=np.float64)
+    has_flee_vector = np.zeros(n_alive, dtype=bool)
 
     if n_alive == 0:
         return InstinctOutput(
@@ -98,6 +102,8 @@ def evaluate_instincts(
             has_food_target=has_food_target,
             heavy_targets=heavy_targets,
             has_heavy_target=has_heavy_target,
+            flee_vectors=flee_vectors,
+            has_flee_vector=has_flee_vector,
         )
 
     enabled = set(decision_cfg.instincts_enabled)
@@ -201,9 +207,20 @@ def evaluate_instincts(
         )
 
         # FLEE (I4)
-        if i4 and np.any(memory.danger[slot, :, dims + 1] >= 0.0):
-            legality[row, int(ActionType.FLEE)] = True
-            base_scores[row, int(ActionType.FLEE)] = 2.5
+        danger = memory.nearest_danger(slot, pos, tick)
+        if i4 and danger is not None:
+            d_pos, severity = danger
+            away = pos - d_pos
+            dist = float(np.linalg.norm(away))
+            if dist < world_cfg.perception_radius * 1.5:
+                legality[row, int(ActionType.FLEE)] = True
+                safety = float(np.clip(1.0 - dist / (world_cfg.perception_radius * 1.5), 0.1, 1.0))
+                base_scores[row, int(ActionType.FLEE)] = safety * (3.5 + severity * 4.0)
+                if dist > 1e-9:
+                    flee_vectors[row] = away / dist
+                else:
+                    flee_vectors[row, 0] = 1.0
+                has_flee_vector[row] = True
 
         # REST (I5)
         if i5:
@@ -275,4 +292,6 @@ def evaluate_instincts(
         has_food_target=has_food_target,
         heavy_targets=heavy_targets,
         has_heavy_target=has_heavy_target,
+        flee_vectors=flee_vectors,
+        has_flee_vector=has_flee_vector,
     )

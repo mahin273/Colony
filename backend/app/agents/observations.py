@@ -16,11 +16,13 @@ if TYPE_CHECKING:
 
 OBS_DIM_3D = 38  # obs_v2
 OBS_DIM_2D = 32  # obs_v1
+COMM_SIGNAL_DIM = 4
 MAX_OBSERVED_NEIGHBORS = 3
 
 
-def observation_dim(dimensions: int) -> int:
-    return OBS_DIM_3D if dimensions == 3 else OBS_DIM_2D
+def observation_dim(dimensions: int, communication_enabled: bool = False) -> int:
+    base = OBS_DIM_3D if dimensions == 3 else OBS_DIM_2D
+    return base + (COMM_SIGNAL_DIM if communication_enabled else 0)
 
 
 @dataclass
@@ -49,9 +51,9 @@ def build_observations(
     update_memory: bool = True,
     group_manager: "GroupManager | None" = None,
 ) -> tuple[np.ndarray, PerceptionCache]:
-    """Build `obs_v2` (38-dim in 3D) or `obs_v1` (32-dim in 2D) observation matrix."""
+    """Build `obs_v2` (38-dim in 3D, 42 with communication) or `obs_v1` (32-dim in 2D) matrix."""
     dims = world_cfg.dimensions
-    obs_dim = observation_dim(dims)
+    obs_dim = observation_dim(dims, communication_enabled=world_cfg.communication_enabled)
     alive_slots = np.flatnonzero(agents.alive)
     n_alive = alive_slots.size
 
@@ -217,6 +219,24 @@ def build_observations(
     pher_vals = pheromone.sample(pos)
     pher_grad = pheromone.gradient(pos)
     obs[:, col] = 1.0 - np.exp(-pher_vals)
+    col += 1
+
+    # 7. Communication messages (4 values when communication_enabled)
+    if world_cfg.communication_enabled and n_alive > 1:
+        speakers = agents.comm_gate[alive_slots] > 0.1
+        if np.any(speakers):
+            comm_r_sq = world_cfg.comm_range * world_cfg.comm_range
+            attenuation = max(0.0, 1.0 - world_cfg.comm_interference)
+            c_diffs = pos[None, :, :] - pos[:, None, :]
+            c_dist_sq = np.einsum("ijd,ijd->ij", c_diffs, c_diffs)
+            np.fill_diagonal(c_dist_sq, np.inf)
+            speaker_msgs = agents.comm_signals[alive_slots]
+            for i in range(n_alive):
+                in_range = speakers & (c_dist_sq[i] <= comm_r_sq)
+                if np.any(in_range):
+                    obs[i, col : col + COMM_SIGNAL_DIM] = (
+                        np.mean(speaker_msgs[in_range], axis=0) * attenuation
+                    )
 
     cache = PerceptionCache(
         alive_slots=alive_slots,
