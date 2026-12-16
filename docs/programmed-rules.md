@@ -11,6 +11,7 @@ Per Section 1.2 of the Technical Design Document, every programmed mechanic in `
 | `W3` | **Altitude-stratified resources:** Basic nodes concentrate in lower altitude layers, heavy nodes in mid-altitude, and rare nodes in upper layers when enabled. | `world.altitude_stratification` |
 | `W4` | **Pheromone grid (stigmergy):** Coarse 3D/2D trail field with exponential decay and optional face-neighbor diffusion. | `world.pheromone_enabled`, `world.pheromone_decay`, `world.pheromone_diffusion` |
 | `W5` | **Environmental dynamics & obstacles:** Seeded resource booms, scarcity shifts, relocations, regeneration shifts, and spherical obstacles. | `environment.scarcity_level`, `environment.events_enabled` |
+| `W6` | **Hazards & communication:** Optional mobile hazard/predator zones (`hazards_enabled`) and local attenuated 4-channel message signals (`communication_enabled`). | `world.hazards_enabled`, `world.communication_enabled`, `world.comm_interference` |
 
 ## Energy, Resource & Lifecycle Rules
 
@@ -30,6 +31,7 @@ Per Section 1.2 of the Technical Design Document, every programmed mechanic in `
 | `S3` | **Free-rider withdrawal & expulsion:** Pool withdrawal cap scales with `contribution_ema / group_mean_contribution` (with survival floor). Members below `theta_expel` for `t_expel` ticks are expelled. | `social.expulsion`, `social.theta_expel`, `social.t_expel` |
 | `S4` | **Cooperative heavy nodes:** Heavy nodes require `k_req` agents present to accumulate effort (penalized by overcrowding beyond `k_opt`) and split yields upon reaching `effort_required`. | `world.heavy_k_req`, `social.k_opt`, `social.overcrowd_rho` |
 | `S5` | **Territory influence map:** Coarse 100-unit grid tracking group occupancy and harvests; dominant groups receive a small bounded harvest efficiency bonus. | `social.territory_enabled`, `social.territory_bonus_max`, `social.territory_decay` |
+| `S6` | **Alliances, merging & organization:** Optional group merging, inter-group alliances, and selectable organizational structures (`leaderless`, `centralized`, `representative`, `distributed`). | `social.merge_groups_enabled`, `social.alliances_enabled`, `social.org_structure` |
 
 ## Instinct Rules (`decision.instincts_enabled`)
 
