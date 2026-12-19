@@ -7,6 +7,7 @@ import numpy as np
 
 from app.core.config import WorldConfig
 from app.simulation.spatial_index import SpatialHashGrid
+from app.simulation.terrain import city_building_boxes, terrain_elevation, terrain_height
 
 
 class ResourceType(IntEnum):
@@ -36,10 +37,13 @@ class ResourceNodes:
 class World:
     """Continuous 2D or 3D simulation volume with resource nodes and spatial indices."""
 
-    def __init__(self, config: WorldConfig, rng: np.random.Generator) -> None:
+    def __init__(
+        self, config: WorldConfig, rng: np.random.Generator, terrain_seed: int = 12345
+    ) -> None:
         self.config = config
         self.dimensions = config.dimensions
         self.size = np.asarray(config.size, dtype=np.float64)
+        self.terrain_seed = terrain_seed
         self.resources = self._spawn_resources(rng)
         self.agent_index = SpatialHashGrid(
             cell_size=config.perception_radius,
@@ -102,10 +106,42 @@ class World:
             high = self.size - margin
             positions[sl, :2] = rng.uniform(low[:2], high[:2], size=(count, 2))
             if self.dimensions == 3:
-                band = z_band if self.config.altitude_stratification else (0.05, 0.95)
-                z_low = self.size[2] * band[0]
-                z_high = self.size[2] * band[1]
-                positions[sl, 2] = rng.uniform(z_low, z_high, size=count)
+                if self.config.terrain_physics:
+                    cand = rng.uniform(low[:2], high[:2], size=(count * 12, 2))
+                    sx_w, sy_w = float(self.size[0]), float(self.size[1])
+                    elev = terrain_elevation(cand[:, 0], cand[:, 1], sx_w, sy_w, self.terrain_seed)
+                    clear = np.ones(cand.shape[0], dtype=bool)
+                    if self.config.city_enabled:
+                        boxes = city_building_boxes(sx_w, sy_w, self.terrain_seed)
+                        for b_idx in range(boxes.shape[0]):
+                            bx, by, hw, hd = boxes[b_idx]
+                            clear &= ~(
+                                (np.abs(cand[:, 0] - bx) < (hw + 12.0))
+                                & (np.abs(cand[:, 1] - by) < (hd + 12.0))
+                            )
+                    if rtype == ResourceType.RARE:
+                        valid = np.flatnonzero(clear & (elev >= 0.20))
+                    elif rtype == ResourceType.HEAVY:
+                        valid = np.flatnonzero(clear & (elev >= 0.02))
+                    else:
+                        valid = np.flatnonzero(clear & (elev >= -0.05) & (elev <= 0.55))
+                    if valid.size < count:
+                        valid = np.flatnonzero(clear & (elev >= -0.10))
+                    chosen_xy = cand[valid[:count]] if valid.size >= count else cand[:count]
+                    positions[sl, :2] = chosen_xy
+                    positions[sl, 2] = terrain_height(
+                        chosen_xy[:, 0],
+                        chosen_xy[:, 1],
+                        sx_w,
+                        sy_w,
+                        self.terrain_seed,
+                        city_enabled=self.config.city_enabled,
+                    )
+                else:
+                    band = z_band if self.config.altitude_stratification else (0.05, 0.95)
+                    z_low = self.size[2] * band[0]
+                    z_high = self.size[2] * band[1]
+                    positions[sl, 2] = rng.uniform(z_low, z_high, size=count)
 
             node_type[sl] = int(rtype)
             max_capacity[sl] = cap

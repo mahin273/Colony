@@ -78,8 +78,13 @@ class HeavyNodeContestTracker:
             for party_id, p_slots in parties.items():
                 if len(p_slots) >= k_req:
                     active_parties.add(party_id)
-                    gain = len(p_slots) * crowd_factor(
-                        len(p_slots), social_cfg.k_opt, social_cfg.overcrowd_rho
+                    coord_factor = 1.0 if party_id >= 0 else social_cfg.adhoc_effort_factor
+                    gain = (
+                        len(p_slots)
+                        * coord_factor
+                        * crowd_factor(
+                            len(p_slots), social_cfg.k_opt, social_cfg.overcrowd_rho
+                        )
                     )
                     effort_map[party_id] = effort_map.get(party_id, 0.0) + gain
 
