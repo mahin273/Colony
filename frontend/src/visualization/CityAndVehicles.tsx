@@ -601,7 +601,7 @@ export function CityAndOceanProps({
     const mesh = highwayPierRef.current;
     if (!mesh) return;
     const dummy = new THREE.Object3D();
-    const count = Math.min(allPiers.length, 400);
+    const count = Math.min(allPiers.length, 1400);
     mesh.count = count;
     for (let i = 0; i < count; i++) {
       const p = allPiers[i];
@@ -835,7 +835,7 @@ export function CityAndOceanProps({
       <mesh geometry={islandRoadsGeo} receiveShadow castShadow>
         <meshStandardMaterial map={roadTex} roughness={0.78} metalness={0.05} />
       </mesh>
-      <instancedMesh ref={highwayPierRef} args={[highwayPierGeo, undefined, 400]} castShadow receiveShadow>
+      <instancedMesh ref={highwayPierRef} args={[highwayPierGeo, undefined, 1400]} castShadow receiveShadow>
         <meshStandardMaterial color="#475569" roughness={0.85} metalness={0.15} />
       </instancedMesh>
 

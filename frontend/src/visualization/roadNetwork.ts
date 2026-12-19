@@ -11,64 +11,111 @@ export interface HighwayRoute {
   piers: { x: number; y: number; z: number; height: number }[];
 }
 
+function maxGroundAcrossRoad(
+  x: number,
+  z: number,
+  rx: number,
+  rz: number,
+  halfW: number,
+  sx: number,
+  sy: number,
+  seed: number,
+  cityEnabled: boolean,
+): { centerGround: number; maxGround: number } {
+  const c = terrainSurfaceY(x, z, sx, sy, seed, cityEnabled);
+  const offsets = [-halfW - 6, -halfW * 0.55, halfW * 0.55, halfW + 6];
+  let mx = c;
+  for (const off of offsets) {
+    const h = terrainSurfaceY(x + rx * off, z + rz * off, sx, sy, seed, cityEnabled);
+    if (h > mx) mx = h;
+  }
+  return { centerGround: c, maxGround: mx };
+}
+
 function sampleElevatedCurve(
   anchorsXZ: [number, number][],
   closed: boolean,
-  samples: number,
   sx: number,
   sy: number,
   seed: number,
   cityEnabled: boolean,
   roadWidth: number,
-): { points: THREE.Vector3[]; curve: THREE.CatmullRomCurve3; piers: { x: number; y: number; z: number; height: number }[] } {
+  clampStartCity = false,
+): {
+  points: THREE.Vector3[];
+  curve: THREE.CatmullRomCurve3;
+  piers: { x: number; y: number; z: number; height: number }[];
+} {
   const flatVecs = anchorsXZ.map(([x, z]) => new THREE.Vector3(x, 0, z));
   const xzCurve = new THREE.CatmullRomCurve3(flatVecs, closed, "catmullrom", 0.45);
+  const xzLen = xzCurve.getLength();
+  // Dense ~32m spatial step prevents ridge crests between samples from poking through the asphalt
+  const samples = Math.max(48, Math.min(480, Math.ceil(xzLen / 32)));
   const rawPts = xzCurve.getSpacedPoints(samples);
+  const halfW = roadWidth * 0.5;
 
-  const rawGroundY: number[] = [];
-  const rawRoadY: number[] = [];
+  const rawCenterY: number[] = [];
+  const minSafeY: number[] = [];
+  const tangentsXZ: [number, number][] = [];
 
   for (let i = 0; i < rawPts.length; i++) {
     const p = rawPts[i];
-    const gY = terrainSurfaceY(p.x, p.z, sx, sy, seed, cityEnabled);
-    rawGroundY.push(gY);
-    // Keep causeways/bridges safely elevated over water bays & lakes
-    const bridgeDeckY = WATER_LEVEL + 6.8;
-    rawRoadY.push(gY < WATER_LEVEL + 4.2 ? bridgeDeckY : gY + 1.05);
+    const prev = rawPts[closed ? (i - 1 + rawPts.length) % rawPts.length : Math.max(0, i - 1)];
+    const next = rawPts[closed ? (i + 1) % rawPts.length : Math.min(rawPts.length - 1, i + 1)];
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const len = Math.max(1e-6, Math.hypot(tx, tz));
+    const rx = -tz / len;
+    const rz = tx / len;
+    tangentsXZ.push([rx, rz]);
+
+    const { centerGround, maxGround } = maxGroundAcrossRoad(
+      p.x,
+      p.z,
+      rx,
+      rz,
+      halfW,
+      sx,
+      sy,
+      seed,
+      cityEnabled,
+    );
+    rawCenterY.push(centerGround);
+
+    const bridgeDeckY = WATER_LEVEL + 7.2;
+    const groundDeckY = maxGround + 2.8;
+    minSafeY.push(centerGround < WATER_LEVEL + 4.0 ? Math.max(bridgeDeckY, groundDeckY) : groundDeckY);
   }
 
-  // Smooth elevation profile so highway ramps flow naturally across hills & valleys
-  const smoothY = [...rawRoadY];
-  for (let pass = 0; pass < 3; pass++) {
+  if (clampStartCity && cityEnabled && minSafeY.length > 0) {
+    minSafeY[0] = CITY_GROUND_HEIGHT + 0.55;
+  }
+
+  // Upward-only multi-pass smoothing: creates gradual highway viaduct ramps while NEVER dipping below minSafeY
+  const smoothY = [...minSafeY];
+  for (let pass = 0; pass < 6; pass++) {
     const next = [...smoothY];
     for (let i = 0; i < smoothY.length; i++) {
       if (!closed && (i === 0 || i === smoothY.length - 1)) continue;
       const prev = smoothY[(i - 1 + smoothY.length) % smoothY.length];
       const curr = smoothY[i];
       const nxt = smoothY[(i + 1) % smoothY.length];
-      next[i] = Math.max(curr, prev * 0.25 + curr * 0.5 + nxt * 0.25);
+      next[i] = Math.max(minSafeY[i], prev * 0.28 + curr * 0.44 + nxt * 0.28);
     }
     for (let i = 0; i < smoothY.length; i++) smoothY[i] = next[i];
   }
 
-  // Re-clamp non-closed endpoints to terrain/city deck so junctions match flush
-  if (!closed && smoothY.length > 0) {
-    smoothY[0] = rawRoadY[0];
-    smoothY[smoothY.length - 1] = rawRoadY[rawRoadY.length - 1];
-  }
-
   const pts3D = rawPts.map((p, i) => new THREE.Vector3(p.x, smoothY[i], p.z));
-  const curve3D = new THREE.CatmullRomCurve3(pts3D, closed, "catmullrom", 0.35);
+  const curve3D = new THREE.CatmullRomCurve3(pts3D, closed, "catmullrom", 0.3);
 
   const piers: { x: number; y: number; z: number; height: number }[] = [];
   for (let i = 2; i < pts3D.length - 2; i += 4) {
-    const clearance = pts3D[i].y - rawGroundY[i];
-    if (clearance > 3.6) {
-      const colH = Math.max(8, pts3D[i].y - Math.min(rawGroundY[i], WATER_LEVEL - 4.0) + 2);
-      const t = i / (pts3D.length - 1);
-      const tang = curve3D.getTangentAt(Math.min(1, Math.max(0, t)));
-      const sideX = -tang.z * (roadWidth * 0.34);
-      const sideZ = tang.x * (roadWidth * 0.34);
+    const clearance = pts3D[i].y - rawCenterY[i];
+    if (clearance > 4.2) {
+      const colH = Math.max(10, pts3D[i].y - Math.min(rawCenterY[i], WATER_LEVEL - 4.0) + 3);
+      const [rx, rz] = tangentsXZ[i];
+      const sideX = rx * (roadWidth * 0.34);
+      const sideZ = rz * (roadWidth * 0.34);
       piers.push({
         x: pts3D[i].x + sideX,
         y: pts3D[i].y - colH * 0.5 - 0.5,
@@ -96,13 +143,13 @@ export function buildIslandRoadRoutes(
   const [sx, sy] = worldSize;
   const { cx, cy, half } = cityZoneBounds(sx, sy);
   const cell = (half * 2) / 4;
-  const baseWidth = Math.max(28, Math.min(54, cell * 0.17));
+  const baseWidth = Math.max(30, Math.min(58, cell * 0.18));
 
   const routes: HighwayRoute[] = [];
 
-  // 1. Grand Island Perimeter Beltway Loop (circumnavigating whole map 0.11..0.89)
+  // 1. Grand Island Perimeter Beltway Loop (circumnavigating whole map 0.12..0.89)
   const beltwayAnchors: [number, number][] = [
-    [sx * 0.12, sy * 0.52],
+    [sx * 0.12, sy * 0.50],
     [sx * 0.14, sy * 0.18],
     [sx * 0.36, sy * 0.11],
     [sx * 0.64, sy * 0.12],
@@ -113,7 +160,7 @@ export function buildIslandRoadRoutes(
     [sx * 0.36, sy * 0.88],
     [sx * 0.14, sy * 0.82],
   ];
-  const belt = sampleElevatedCurve(beltwayAnchors, true, 160, sx, sy, seed, cityEnabled, baseWidth * 1.12);
+  const belt = sampleElevatedCurve(beltwayAnchors, true, sx, sy, seed, cityEnabled, baseWidth * 1.12);
   routes.push({
     id: "island-beltway",
     closed: true,
@@ -132,10 +179,16 @@ export function buildIslandRoadRoutes(
     [sx * 0.78, cy - sy * 0.03],
     [sx * 0.90, sy * 0.50],
   ];
-  const ew = sampleElevatedCurve(ewAnchors, false, 64, sx, sy, seed, cityEnabled, baseWidth);
-  if (cityEnabled && ew.points.length > 0) {
-    ew.points[0].y = CITY_GROUND_HEIGHT + 0.5;
-  }
+  const ew = sampleElevatedCurve(
+    ewAnchors,
+    false,
+    sx,
+    sy,
+    seed,
+    cityEnabled,
+    baseWidth,
+    cityEnabled,
+  );
   routes.push({
     id: "east-expressway",
     closed: false,
@@ -146,14 +199,23 @@ export function buildIslandRoadRoutes(
     piers: ew.piers,
   });
 
-  // 3. West Harbor Connector (Downtown West -> West Coastal Beltway)
+  // 3. West Harbor Boulevard (Downtown West -> Beltway -> Santa Monica Pier at sx*0.07)
   const startWestX = cityEnabled ? cx - half : cx - 100;
   const westAnchors: [number, number][] = [
     [startWestX, cy],
-    [(startWestX + sx * 0.12) * 0.5, cy],
-    [sx * 0.12, sy * 0.52],
+    [sx * 0.12, sy * 0.50],
+    [sx * 0.075, sy * 0.48],
   ];
-  const west = sampleElevatedCurve(westAnchors, false, 32, sx, sy, seed, cityEnabled, baseWidth * 0.95);
+  const west = sampleElevatedCurve(
+    westAnchors,
+    false,
+    sx,
+    sy,
+    seed,
+    cityEnabled,
+    baseWidth * 0.95,
+    cityEnabled,
+  );
   routes.push({
     id: "west-harbor-link",
     closed: false,
@@ -171,7 +233,16 @@ export function buildIslandRoadRoutes(
     [cx + sx * 0.02, sy * 0.25],
     [sx * 0.36, sy * 0.11],
   ];
-  const north = sampleElevatedCurve(northAnchors, false, 44, sx, sy, seed, cityEnabled, baseWidth * 0.95);
+  const north = sampleElevatedCurve(
+    northAnchors,
+    false,
+    sx,
+    sy,
+    seed,
+    cityEnabled,
+    baseWidth * 0.95,
+    cityEnabled,
+  );
   routes.push({
     id: "north-parkway",
     closed: false,
@@ -189,7 +260,16 @@ export function buildIslandRoadRoutes(
     [cx + sx * 0.02, sy * 0.78],
     [sx * 0.36, sy * 0.88],
   ];
-  const south = sampleElevatedCurve(southAnchors, false, 44, sx, sy, seed, cityEnabled, baseWidth * 0.95);
+  const south = sampleElevatedCurve(
+    southAnchors,
+    false,
+    sx,
+    sy,
+    seed,
+    cityEnabled,
+    baseWidth * 0.95,
+    cityEnabled,
+  );
   routes.push({
     id: "south-parkway",
     closed: false,
@@ -206,7 +286,7 @@ export function buildIslandRoadRoutes(
     [sx * 0.66, sy * 0.30],
     [sx * 0.64, cy - sy * 0.04],
   ];
-  const pass = sampleElevatedCurve(passAnchors, false, 42, sx, sy, seed, cityEnabled, baseWidth * 0.88);
+  const pass = sampleElevatedCurve(passAnchors, false, sx, sy, seed, cityEnabled, baseWidth * 0.88);
   routes.push({
     id: "ne-mountain-pass",
     closed: false,
@@ -221,8 +301,8 @@ export function buildIslandRoadRoutes(
 }
 
 export function buildRoadRibbonGeometry(route: HighwayRoute): THREE.BufferGeometry {
-  const segs = Math.max(24, route.points.length * 2);
-  const pts = route.curve.getSpacedPoints(segs);
+  // Emit directly from pre-verified elevated route points so Catmull-Rom chord sag cannot sink below hills
+  const pts = route.closed ? [...route.points, route.points[0]] : route.points;
   const halfW = route.width * 0.5;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -240,13 +320,13 @@ export function buildRoadRibbonGeometry(route: HighwayRoute): THREE.BufferGeomet
     const rx = -tz / len;
     const rz = tx / len;
 
-    // 4 vertices across section: left shoulder drop, left edge, right edge, right shoulder drop
+    // 4-vertex cross section: deep left embankment apron, left road curb, right road curb, deep right apron
     const vCoord = accumLen / 55;
     positions.push(
-      p.x - rx * (halfW + 3.5), p.y - 2.4, p.z - rz * (halfW + 3.5),
+      p.x - rx * (halfW + 6.5), p.y - 6.8, p.z - rz * (halfW + 6.5),
       p.x - rx * halfW, p.y, p.z - rz * halfW,
       p.x + rx * halfW, p.y, p.z + rz * halfW,
-      p.x + rx * (halfW + 3.5), p.y - 2.4, p.z + rz * (halfW + 3.5),
+      p.x + rx * (halfW + 6.5), p.y - 6.8, p.z + rz * (halfW + 6.5),
     );
     uvs.push(
       0.0, vCoord,
