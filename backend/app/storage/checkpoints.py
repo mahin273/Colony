@@ -190,6 +190,7 @@ def load_checkpoint(path: str | Path) -> "SimulationEngine":
         engine.memory.food[:] = data["mem_food"]
         engine.memory.danger[:] = data["mem_danger"]
         engine.memory.relationships[:] = data["mem_relationships"]
+        engine.memory.rebuild_trust_cache()
         engine.memory.action_history[:] = data["mem_action_history"]
         engine.memory.history_ptr[:] = data["mem_history_ptr"]
 

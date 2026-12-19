@@ -270,32 +270,31 @@ def evaluate_instincts(
                 has_groups = group_manager is not None and bool(group_manager.groups)
                 grp_list = [g for g in group_manager.groups.values() if g.member_slots] if has_groups and group_manager else []
                 cand_rows = np.flatnonzero(join_cand)
-                if grp_list:
+                best_trust_arr = np.full(cand_rows.size, 0.5, dtype=np.float64)
+                if i7 and grp_list:
                     centroids = np.array([g.centroid for g in grp_list], dtype=np.float64)
-                    c_diffs = centroids[None, :, :] - alive_pos[cand_rows][:, None, :]
-                    c_d2 = np.einsum("cgd,cgd->cg", c_diffs, c_diffs)
-                    within_grp = c_d2 <= inter_r_sq
-                else:
-                    within_grp = np.zeros((cand_rows.size, 0), dtype=bool)
+                    cand_pos = alive_pos[cand_rows]
+                    cp2 = np.einsum("cd,cd->c", cand_pos, cand_pos)
+                    gp2 = np.einsum("gd,gd->g", centroids, centroids)
+                    c_d2 = np.maximum(0.0, cp2[:, None] + gp2[None, :] - 2.0 * (cand_pos @ centroids.T))
+                    c_hits, g_hits = np.nonzero(c_d2 <= inter_r_sq)
+                    for c_i, g_i in zip(c_hits.tolist(), g_hits.tolist()):
+                        t = mean_trust_with_group(
+                            memory,
+                            agents,
+                            int(alive_slots[cand_rows[c_i]]),
+                            grp_list[g_i].member_slots,
+                        )
+                        if t > best_trust_arr[c_i]:
+                            best_trust_arr[c_i] = t
 
-                has_any_grp_near = np.any(within_grp, axis=1)
+                trust_terms = (best_trust_arr - 0.5) if i7 else np.zeros(cand_rows.size, dtype=np.float64)
+                expected_benefits = np.where(cache.nearest_heavy_idx[cand_rows] >= 0, 0.60, 0.35)
                 expected_cost = s_cfg.membership_cost * 5.0 + s_cfg.pool_tax
-                for c_idx, row in enumerate(cand_rows.tolist()):
-                    best_trust = 0.5
-                    if has_any_grp_near[c_idx]:
-                        slot = int(alive_slots[row])
-                        for g_idx in np.flatnonzero(within_grp[c_idx]).tolist():
-                            t = mean_trust_with_group(
-                                memory, agents, slot, grp_list[g_idx].member_slots
-                            )
-                            if t > best_trust:
-                                best_trust = t
-                    trust_term = (best_trust - 0.5) if i7 else 0.0
-                    expected_benefit = 0.35 + (0.25 if cache.nearest_heavy_idx[row] >= 0 else 0.0)
-                    raw_join = expected_benefit + trust_term - expected_cost
-                    base_scores[row, int(ActionType.JOIN_GROUP)] = max(0.0, raw_join) * (
-                        0.5 + float(group_prefs[row])
-                    )
+                raw_join = np.maximum(0.0, expected_benefits + trust_terms - expected_cost)
+                base_scores[cand_rows, int(ActionType.JOIN_GROUP)] = raw_join * (
+                    0.5 + group_prefs[cand_rows]
+                )
 
     grouped_rows = np.flatnonzero(gids >= 0)
     if grouped_rows.size > 0 and group_manager is not None:
