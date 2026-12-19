@@ -402,7 +402,7 @@ class SimulationEngine:
         if np.any(seek_food_mask):
             sf_slots = slots[seek_food_mask]
             deltas = instincts.food_targets[seek_food_mask] - self.agents.position[sf_slots]
-            dists = np.linalg.norm(deltas, axis=1)
+            dists = np.sqrt(np.einsum("ad,ad->a", deltas, deltas))
             valid = dists > 1e-9
             vel = np.zeros_like(deltas)
             if np.any(valid):
@@ -509,7 +509,7 @@ class SimulationEngine:
             descent = np.maximum(0.0, -dz) * self.world.config.descent_cost
             return horiz + climb + descent
 
-        return np.linalg.norm(delta, axis=1)
+        return np.sqrt(np.einsum("ad,ad->a", delta, delta))
 
     def _resolve_harvesting(self, alive_mask: np.ndarray) -> float:
         """Harvest basic/rare nodes within harvest_radius using tiebreak-shuffled order (E2)."""

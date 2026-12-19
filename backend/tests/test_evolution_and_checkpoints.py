@@ -20,6 +20,7 @@ from app.main import create_app
 from app.simulation.engine import SimulationEngine
 from app.storage.checkpoints import load_checkpoint, save_checkpoint
 from app.storage.database import SimulationDatabase
+from app.storage.repositories import ExperimentRepository, SimulationRepository
 
 
 def test_mutation_and_crossover_operators() -> None:
@@ -162,19 +163,37 @@ def test_checkpoint_save_and_restore_preserves_exact_determinism(tmp_path: Path)
 
 def test_sqlite_repository_records_metrics_and_events(tmp_path: Path) -> None:
     db = SimulationDatabase(tmp_path / "colony.db")
-    db.record_metrics("sim1", 50, {"alive_count": 95, "mean_energy": 88.2})
-    db.record_events(
+    sim_repo = SimulationRepository(db)
+    exp_repo = ExperimentRepository(db)
+    sim_repo.record_metrics("sim1", 50, {"alive_count": 95, "mean_energy": 88.2})
+    sim_repo.record_events(
         "sim1",
         [{"tick": 12, "event_type": "agent_born", "metadata": {"child_id": 100}}],
     )
-    metrics = db.get_metrics("sim1")
-    events = db.get_events("sim1")
+    exp_repo.save(
+        {
+            "id": "exp_demo",
+            "scenario_id": "exp_0",
+            "name": "Demo",
+            "question": "Q",
+            "status": "completed",
+            "result": {"ok": True},
+        }
+    )
+    metrics = sim_repo.get_metrics("sim1")
+    events = sim_repo.get_events("sim1")
+    loaded_exps = exp_repo.load_all()
+    exp_repo.delete("exp_demo")
+    after_del = exp_repo.load_all()
     db.close()
 
     assert len(metrics) == 1
     assert metrics[0]["alive_count"] == 95
     assert len(events) == 1
     assert events[0]["event_type"] == "agent_born"
+    assert "exp_demo" in loaded_exps
+    assert loaded_exps["exp_demo"]["result"] == {"ok": True}
+    assert after_del == {}
 
 
 def test_api_evolution_and_events_endpoints() -> None:

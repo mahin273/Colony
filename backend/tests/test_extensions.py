@@ -219,3 +219,29 @@ def test_checkpoint_preserves_extensions_state_deterministically(tmp_path: Path)
     assert np.allclose(restored.agents.energy[:12], engine.agents.energy[:12])
     assert np.allclose(restored.hazards.positions, engine.hazards.positions)
 
+
+def test_analysis_summary_formats_markdown_report(tmp_path: Path) -> None:
+    import sys
+
+    root = Path(__file__).resolve().parents[2]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+
+    from experiments.analysis.summarize import render_markdown_summary, summarize_experiment_result
+
+    spec = get_experiment_spec("exp_h")
+    mini = spec.__class__(
+        id=spec.id,
+        name=spec.name,
+        question=spec.question,
+        conditions=spec.conditions[:2],
+        default_ticks=15,
+    )
+    res = run_experiment(mini, seeds_per_config=2, ticks=15, workers=1, base_seed=410)
+    summary = summarize_experiment_result(res, metrics=("alive_count", "mean_energy"))
+    assert summary["baseline"] == "org_leaderless"
+    assert "alive_count" in summary["tables"]
+    md = render_markdown_summary(summary)
+    assert "## " in md
+    assert "| Condition |" in md
+

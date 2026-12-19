@@ -8,8 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
+from app.core.config import SimulationConfig
 from app.experiments.runner import run_experiment
-from app.experiments.scenarios import SCENARIO_BUILDERS, get_experiment_spec
+from app.experiments.scenarios import SCENARIO_BUILDERS, ExperimentSpec, get_experiment_spec
 
 
 def main() -> None:
@@ -25,6 +26,12 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4, help="Multiprocessing worker count.")
     parser.add_argument("--base-seed", type=int, default=1000, help="Initial RNG seed.")
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Optional YAML config file to run instead of a built-in scenario.",
+    )
+    parser.add_argument(
         "--out-dir",
         type=Path,
         default=ROOT / "experiments" / "results",
@@ -32,7 +39,17 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    spec = get_experiment_spec(args.scenario)
+    if args.config is not None:
+        cfg = SimulationConfig.from_yaml(args.config)
+        spec = ExperimentSpec(
+            id=cfg.name,
+            name=cfg.name,
+            question=f"YAML experiment configuration from {args.config.name}",
+            conditions=[(cfg.name, cfg)],
+            default_ticks=args.ticks or 200,
+        )
+    else:
+        spec = get_experiment_spec(args.scenario)
     result = run_experiment(
         spec=spec,
         seeds_per_config=args.seeds,
