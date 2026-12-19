@@ -93,7 +93,7 @@ function normalizeWorldSize(raw: number[], dims: 2 | 3): [number, number, number
   return [raw[0] ?? 1000, raw[1] ?? 1000, dims === 3 ? (raw[2] ?? 300) : 10];
 }
 
-function applySnapshot(snap: SimulationSnapshot) {
+function applySnapshot(snap: SimulationSnapshot, prevHistory: EvolutionPoint[] = []) {
   const worldSize = normalizeWorldSize(snap.world_size, snap.dimensions);
   const agents: WorldAgent[] = snap.agents.map((a) => {
     const [x, y, z] = dequantize(a.pos, worldSize, snap.dimensions);
@@ -140,6 +140,41 @@ function applySnapshot(snap: SimulationSnapshot) {
     return { x, y, z, group_id: t.group_id, strength: t.strength };
   });
 
+  const backendHist = snap.history ?? [];
+  let liveEntropy = backendHist.at(-1)?.behavior_entropy ?? prevHistory.at(-1)?.behavior_entropy ?? 0;
+  if (agents.length > 0) {
+    const counts = new Float64Array(9);
+    for (const ag of agents) counts[ag.action % 9] += 1;
+    let h = 0;
+    for (let i = 0; i < 9; i++) {
+      if (counts[i] > 0) {
+        const p = counts[i] / agents.length;
+        h -= p * Math.log2(p);
+      }
+    }
+    liveEntropy = h;
+  }
+
+  const livePt: EvolutionPoint = {
+    tick: snap.metrics.tick,
+    alive_count: snap.metrics.alive_count,
+    mean_energy: snap.metrics.mean_energy,
+    group_count: snap.metrics.group_count,
+    cheater_ratio: snap.metrics.cheater_ratio,
+    distinct_lineages: snap.metrics.distinct_lineages,
+    behavior_entropy: liveEntropy,
+    genome_distance_mean:
+      backendHist.at(-1)?.genome_distance_mean ?? prevHistory.at(-1)?.genome_distance_mean,
+  };
+  const mergedMap = new Map<number, EvolutionPoint>();
+  const baseList = snap.metrics.tick === 0 ? [] : prevHistory;
+  for (const p of baseList) mergedMap.set(p.tick, p);
+  for (const p of backendHist) mergedMap.set(p.tick, p);
+  mergedMap.set(livePt.tick, livePt);
+  const mergedHistory = Array.from(mergedMap.values())
+    .sort((a, b) => a.tick - b.tick)
+    .slice(-240);
+
   return {
     dimensions: snap.dimensions,
     worldSize,
@@ -152,7 +187,7 @@ function applySnapshot(snap: SimulationSnapshot) {
     territories,
     events: snap.events ?? [],
     highlights: snap.highlights ?? [],
-    history: snap.history ?? [],
+    history: mergedHistory,
     metrics: snap.metrics,
     status: snap.status,
   };
@@ -286,7 +321,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
       ws.onmessage = (event) => {
         const msg = JSON.parse(event.data) as SimulationSnapshot;
         if (msg.type === "simulation_snapshot") {
-          set(applySnapshot(msg));
+          set((s) => applySnapshot(msg, s.history));
         }
       };
 
@@ -347,7 +382,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
     if (!id) return;
     try {
       const snap = await apiPost<SimulationSnapshot>(`/api/simulations/${id}/step?steps=1`);
-      set({ ...applySnapshot(snap), error: null });
+      set((s) => ({ ...applySnapshot(snap, s.history), error: null }));
       const sel = get().selectedAgentId;
       if (sel !== null) void get().fetchAgentInspection(sel);
     } catch (err) {

@@ -15,9 +15,9 @@ import type {
   WorldResource,
   WorldTerritory,
 } from "../types/simulation";
-import { WATER_LEVEL, terrainSampleAt, terrainSurfaceY } from "./terrain";
+import { WATER_LEVEL, cityZoneBounds, terrainSampleAt, terrainSurfaceY } from "./terrain";
 import { CityAndOceanProps } from "./CityAndVehicles";
-import { createWaterBumpTexture } from "./textures";
+import { createTerrainDetailTexture, createWaterBumpTexture } from "./textures";
 
 const MAX_AGENT_INSTANCES = 512;
 const MAX_RESOURCE_INSTANCES = 256;
@@ -281,22 +281,82 @@ function ShadowsMesh({
   );
 }
 
+function SkyReflectionEnvironment() {
+  const { gl, scene } = useThree();
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const envScene = new THREE.Scene();
+
+    const domeGeo = new THREE.SphereGeometry(60, 24, 16);
+    const pos = domeGeo.attributes.position as THREE.BufferAttribute;
+    const cols = new Float32Array(pos.count * 3);
+    const zenith = new THREE.Color("#1d4ed8");
+    const horizon = new THREE.Color("#e0f2fe");
+    const ground = new THREE.Color("#1e293b");
+    const sunCol = new THREE.Color("#fef3c7");
+    const dir = new THREE.Vector3();
+    const sunDir = new THREE.Vector3(0.75, 0.28, -0.35).normalize();
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      dir.fromBufferAttribute(pos, i).normalize();
+      if (dir.y >= 0) {
+        tmp.copy(horizon).lerp(zenith, Math.pow(dir.y, 0.55));
+        const sunAmt = Math.pow(Math.max(0, dir.dot(sunDir)), 14);
+        tmp.lerp(sunCol, sunAmt * 0.9);
+      } else {
+        tmp.copy(horizon).lerp(ground, Math.min(1, -dir.y * 2.5));
+      }
+      cols[i * 3] = tmp.r;
+      cols[i * 3 + 1] = tmp.g;
+      cols[i * 3 + 2] = tmp.b;
+    }
+    domeGeo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+    const domeMesh = new THREE.Mesh(
+      domeGeo,
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide }),
+    );
+    envScene.add(domeMesh);
+
+    const rt = pmrem.fromScene(envScene, 0.03);
+    const prevEnv = scene.environment;
+    scene.environment = rt.texture;
+
+    domeGeo.dispose();
+    (domeMesh.material as THREE.Material).dispose();
+    pmrem.dispose();
+
+    return () => {
+      scene.environment = prevEnv;
+      rt.dispose();
+    };
+  }, [gl, scene]);
+
+  return null;
+}
+
 function SkyDome({ radius }: { radius: number }) {
   const skyGeo = useMemo(() => {
-    const geo = new THREE.SphereGeometry(radius, 32, 20);
+    const geo = new THREE.SphereGeometry(radius, 36, 24);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
-    const top = new THREE.Color("#1e4b85");
-    const mid = new THREE.Color("#60a5fa");
-    const low = new THREE.Color("#bae6fd");
+    const top = new THREE.Color("#14366b");
+    const mid = new THREE.Color("#3b82f6");
+    const low = new THREE.Color("#cbd5e1");
+    const warmHorizon = new THREE.Color("#fde68a");
+    const sunDir = new THREE.Vector3(0.75, 0.25, -0.35).normalize();
+    const dir = new THREE.Vector3();
     const c = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
-      const ny = Math.max(0, pos.getY(i) / radius);
-      if (ny < 0.28) {
-        c.copy(low).lerp(mid, ny / 0.28);
+      dir.fromBufferAttribute(pos, i).normalize();
+      const ny = Math.max(0, dir.y);
+      if (ny < 0.22) {
+        c.copy(low).lerp(mid, ny / 0.22);
       } else {
-        c.copy(mid).lerp(top, (ny - 0.28) / 0.72);
+        c.copy(mid).lerp(top, (ny - 0.22) / 0.78);
       }
+      const glow = Math.pow(Math.max(0, dir.dot(sunDir)), 8) * Math.max(0, 1 - ny * 2.2);
+      c.lerp(warmHorizon, glow * 0.65);
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -314,6 +374,123 @@ function SkyDome({ radius }: { radius: number }) {
   );
 }
 
+function AmbientIslandScenery({
+  worldSize,
+  seed,
+  cityEnabled,
+}: {
+  worldSize: [number, number, number];
+  seed: number;
+  cityEnabled: boolean;
+}) {
+  const [sx, sy] = worldSize;
+  const treeRef = useRef<THREE.InstancedMesh>(null);
+  const rockRef = useRef<THREE.InstancedMesh>(null);
+
+  const { treeGeo, rockGeo, trees, rocks } = useMemo(() => {
+    const c1 = new THREE.ConeGeometry(1.0, 2.2, 7).toNonIndexed();
+    c1.translate(0, 1.35, 0);
+    const c2 = new THREE.ConeGeometry(0.72, 1.6, 7).toNonIndexed();
+    c2.translate(0, 2.2, 0);
+    const tGeo = mergeGeometries([c1, c2], false)!;
+    c1.dispose();
+    c2.dispose();
+
+    const rGeo = new THREE.DodecahedronGeometry(1.0, 0).toNonIndexed();
+    rGeo.scale(1.3, 0.75, 1.1);
+
+    const { cx, cy, half } = cityZoneBounds(sx, sy);
+    const cityPad = half + 95;
+    const tList: { x: number; y: number; z: number; s: number; rot: number; tint: string }[] = [];
+    const rList: { x: number; y: number; z: number; s: number; rot: number }[] = [];
+
+    for (let i = 0; i < 1400; i++) {
+      const h1 = Math.sin(i * 12.9898 + seed * 0.17) * 43758.5453;
+      const h2 = Math.sin(i * 78.233 + seed * 0.31) * 29713.1927;
+      const h3 = Math.sin(i * 45.164 + seed * 0.53) * 19417.3711;
+      const u = h1 - Math.floor(h1);
+      const v = h2 - Math.floor(h2);
+      const w = h3 - Math.floor(h3);
+
+      const wx = (0.06 + u * 0.88) * sx;
+      const wz = (0.06 + v * 0.88) * sy;
+      if (cityEnabled && Math.abs(wx - cx) < cityPad && Math.abs(wz - cy) < cityPad) {
+        continue;
+      }
+      const samp = terrainSampleAt(wx, wz, sx, sy, seed, false);
+      if (samp.height < WATER_LEVEL + 3.2) continue;
+
+      if (samp.height < 64 && tList.length < 620) {
+        tList.push({
+          x: wx,
+          y: samp.height,
+          z: wz,
+          s: 6.5 + w * 7.5,
+          rot: w * Math.PI * 2,
+          tint: w > 0.65 ? "#15803d" : w > 0.3 ? "#166534" : "#22c55e",
+        });
+      } else if (samp.height >= 45 && rList.length < 180) {
+        rList.push({
+          x: wx,
+          y: samp.height - 0.5,
+          z: wz,
+          s: 5.5 + w * 8.5,
+          rot: w * Math.PI * 2,
+        });
+      }
+    }
+    return { treeGeo: tGeo, rockGeo: rGeo, trees: tList, rocks: rList };
+  }, [sx, sy, seed, cityEnabled]);
+
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    if (treeRef.current) {
+      treeRef.current.count = trees.length;
+      trees.forEach((t, i) => {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, t.rot, 0);
+        dummy.scale.setScalar(t.s);
+        dummy.updateMatrix();
+        treeRef.current!.setMatrixAt(i, dummy.matrix);
+        col.set(t.tint);
+        treeRef.current!.setColorAt(i, col);
+      });
+      treeRef.current.instanceMatrix.needsUpdate = true;
+      if (treeRef.current.instanceColor) treeRef.current.instanceColor.needsUpdate = true;
+    }
+    if (rockRef.current) {
+      rockRef.current.count = rocks.length;
+      rocks.forEach((r, i) => {
+        dummy.position.set(r.x, r.y, r.z);
+        dummy.rotation.set(r.rot * 0.3, r.rot, 0);
+        dummy.scale.setScalar(r.s);
+        dummy.updateMatrix();
+        rockRef.current!.setMatrixAt(i, dummy.matrix);
+      });
+      rockRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [trees, rocks]);
+
+  useEffect(() => {
+    return () => {
+      treeGeo.dispose();
+      rockGeo.dispose();
+    };
+  }, [treeGeo, rockGeo]);
+
+  return (
+    <group>
+      <instancedMesh ref={treeRef} args={[treeGeo, undefined, 620]} castShadow receiveShadow>
+        <meshStandardMaterial roughness={0.86} />
+      </instancedMesh>
+      <instancedMesh ref={rockRef} args={[rockGeo, undefined, 180]} castShadow receiveShadow>
+        <meshStandardMaterial color="#64748b" flatShading roughness={0.92} />
+      </instancedMesh>
+    </group>
+  );
+}
+
 function MapTerrain({
   size,
   seed,
@@ -325,9 +502,10 @@ function MapTerrain({
 }) {
   const [sx, sy] = size;
   const waterBump = useMemo(() => createWaterBumpTexture(), []);
+  const { detailMap, bumpMap } = useMemo(() => createTerrainDetailTexture(), []);
 
   const { terrainGeo, waterGeo } = useMemo(() => {
-    const seg = 176;
+    const seg = 192;
     const geo = new THREE.PlaneGeometry(sx, sy, seg, seg);
     geo.rotateX(-Math.PI / 2);
 
@@ -350,7 +528,6 @@ function MapTerrain({
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    // Endless surrounding ocean extending to horizon (100% of landmass is playable inside [0..sx, 0..sy])
     const wGeo = new THREE.PlaneGeometry(sx * 4.5, sy * 4.5);
     wGeo.rotateX(-Math.PI / 2);
 
@@ -358,8 +535,8 @@ function MapTerrain({
   }, [sx, sy, seed, cityEnabled]);
 
   useFrame((_, delta) => {
-    waterBump.offset.x = (waterBump.offset.x + delta * 0.03) % 1;
-    waterBump.offset.y = (waterBump.offset.y + delta * 0.02) % 1;
+    waterBump.offset.x = (waterBump.offset.x + delta * 0.025) % 1;
+    waterBump.offset.y = (waterBump.offset.y + delta * 0.018) % 1;
   });
 
   useEffect(() => {
@@ -367,25 +544,37 @@ function MapTerrain({
       terrainGeo.dispose();
       waterGeo.dispose();
       waterBump.dispose();
+      detailMap.dispose();
+      bumpMap.dispose();
     };
-  }, [terrainGeo, waterGeo, waterBump]);
+  }, [terrainGeo, waterGeo, waterBump, detailMap, bumpMap]);
 
   return (
     <group>
-      {/* Full playable continent/archipelago terrain */}
+      {/* Micro-textured full playable island/continent terrain */}
       <mesh geometry={terrainGeo} position={[sx / 2, 0, sy / 2]} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.86} metalness={0.05} />
-      </mesh>
-      {/* Reflective shimmering ocean & lakes sheet */}
-      <mesh geometry={waterGeo} position={[sx / 2, WATER_LEVEL, sy / 2]} receiveShadow>
         <meshStandardMaterial
-          color="#0369a1"
+          vertexColors
+          map={detailMap}
+          bumpMap={bumpMap}
+          bumpScale={2.2}
+          roughness={0.88}
+          metalness={0.04}
+        />
+      </mesh>
+      {/* Mirror-clearcoat reflective ocean & coastal waters */}
+      <mesh geometry={waterGeo} position={[sx / 2, WATER_LEVEL, sy / 2]} receiveShadow>
+        <meshPhysicalMaterial
+          color="#075985"
           bumpMap={waterBump}
-          bumpScale={0.55}
+          bumpScale={0.75}
           transparent
-          opacity={0.82}
-          roughness={0.12}
-          metalness={0.36}
+          opacity={0.84}
+          roughness={0.08}
+          metalness={0.42}
+          clearcoat={0.92}
+          clearcoatRoughness={0.1}
+          envMapIntensity={1.6}
         />
       </mesh>
     </group>
@@ -887,35 +1076,36 @@ export function WorldScene() {
   const [sx, sy, sz] = worldSize;
   const center: [number, number, number] = layers.trueAltitude
     ? [sx / 2, sz / 2, sy / 2]
-    : [sx * 0.36, 36, sy * 0.52];
+    : [sx * 0.36, 75, sy * 0.50];
 
   return (
     <div className="relative h-full w-full bg-slate-950">
       <Canvas
         shadows
-        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.12 }}
+        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}
         camera={{
-          position: [sx * 0.56, Math.min(820, sx * 0.16), sy * 0.78],
-          fov: 48,
+          position: [sx * 0.45, Math.min(460, sx * 0.10), sy * 0.72],
+          fov: 45,
           near: 2,
           far: 28000,
         }}
         dpr={[1, 2]}
       >
-        <color attach="background" args={["#22528a"]} />
-        <fog attach="fog" args={["#5b8cc4", sx * 0.75, sx * 2.5]} />
+        <color attach="background" args={["#1e4b85"]} />
+        <fogExp2 attach="fog" args={["#8cb3db", 0.00014]} />
+        <SkyReflectionEnvironment />
         <SkyDome radius={sx * 3.1} />
         {/* Golden-hour sun disc in sky */}
-        <mesh position={[sx * 1.4, sx * 0.55, -sy * 0.6]}>
-          <sphereGeometry args={[sx * 0.045, 20, 16]} />
+        <mesh position={[sx * 1.4, sx * 0.42, -sy * 0.6]}>
+          <sphereGeometry args={[sx * 0.04, 20, 16]} />
           <meshBasicMaterial color="#fef08a" />
         </mesh>
-        <ambientLight intensity={0.48} />
-        <hemisphereLight args={["#bae6fd", "#25492e", 0.78]} />
+        <ambientLight intensity={0.42} />
+        <hemisphereLight args={["#dbeafe", "#2d4c2b", 0.72]} />
         <directionalLight
-          position={[sx * 0.9, 1350, sy * 0.35]}
-          intensity={1.65}
-          color="#fff7ed"
+          position={[sx * 0.9, 1250, sy * 0.3]}
+          intensity={1.75}
+          color="#fff1d6"
           castShadow
           shadow-mapSize={[2048, 2048]}
           shadow-camera-left={-sx * 0.55}
@@ -924,11 +1114,14 @@ export function WorldScene() {
           shadow-camera-bottom={-sy * 0.55}
           shadow-camera-near={100}
           shadow-camera-far={9000}
-          shadow-bias={-0.0005}
+          shadow-bias={-0.0004}
         />
 
         {layers.terrain && (
-          <MapTerrain size={worldSize} seed={seed} cityEnabled={layers.city} />
+          <>
+            <MapTerrain size={worldSize} seed={seed} cityEnabled={layers.city} />
+            <AmbientIslandScenery worldSize={worldSize} seed={seed} cityEnabled={layers.city} />
+          </>
         )}
         <CityAndOceanProps
           worldSize={worldSize}
