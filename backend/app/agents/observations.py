@@ -111,8 +111,8 @@ def build_observations(
     nearby_neighbor_count = np.zeros(n_alive, dtype=np.int32)
     peer_dist_sq: np.ndarray | None = None
     if n_alive > 1:
-        n_diffs = pos[None, :, :] - pos[:, None, :]  # (A, A, D)
-        n_dist_sq = np.einsum("ijd,ijd->ij", n_diffs, n_diffs)
+        p_norm_sq = np.einsum("id,id->i", pos, pos)
+        n_dist_sq = np.maximum(0.0, p_norm_sq[:, None] + p_norm_sq[None, :] - 2.0 * (pos @ pos.T))
         np.fill_diagonal(n_dist_sq, np.inf)
         peer_dist_sq = n_dist_sq
         within_mat = n_dist_sq <= perc_r_sq
@@ -127,7 +127,7 @@ def build_observations(
         top_idx = part_idx[rows_idx, sub_order]  # (A, k_max)
         top_valid = np.isfinite(part_d2[rows_idx, sub_order])  # (A, k_max)
 
-        rel_pos = np.clip(n_diffs[rows_idx, top_idx] / perc_r, -1.0, 1.0)
+        rel_pos = np.clip((pos[top_idx] - pos[:, None, :]) / perc_r, -1.0, 1.0)
         same_grp_mat = (
             (group_ids[:, None] >= 0) & (group_ids[:, None] == group_ids[top_idx])
         ).astype(np.float64)
@@ -160,8 +160,13 @@ def build_observations(
 
     res_count = resources.count
     if res_count > 0:
-        r_diffs = resources.positions[None, :, :] - pos[:, None, :]  # (A, R, D)
-        r_dist_sq = np.einsum("ird,ird->ir", r_diffs, r_diffs)
+        res_pos = resources.positions
+        if n_alive > 1:
+            p_n2 = p_norm_sq
+        else:
+            p_n2 = np.einsum("id,id->i", pos, pos)
+        r_n2 = np.einsum("rd,rd->r", res_pos, res_pos)
+        r_dist_sq = np.maximum(0.0, p_n2[:, None] + r_n2[None, :] - 2.0 * (pos @ res_pos.T))
         in_view = r_dist_sq <= perc_r_sq
         non_empty = resources.quantity > 1e-6
         is_heavy = resources.node_type == int(ResourceType.HEAVY)
@@ -179,7 +184,7 @@ def build_observations(
         if np.any(has_any):
             a_rows = np.flatnonzero(has_any)
             obs[a_rows, col : col + dims] = np.clip(
-                r_diffs[a_rows, any_idx[a_rows]] / perc_r, -1.0, 1.0
+                (res_pos[any_idx[a_rows]] - pos[a_rows]) / perc_r, -1.0, 1.0
             )
 
         edible_mat = in_view & edible_mask[None, :]

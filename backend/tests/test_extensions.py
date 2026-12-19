@@ -245,3 +245,89 @@ def test_analysis_summary_formats_markdown_report(tmp_path: Path) -> None:
     assert "## " in md
     assert "| Condition |" in md
 
+
+def test_terrain_physics_gravity_water_drag_and_collisions() -> None:
+    from app.simulation.terrain import terrain_height
+
+    cfg = SimulationConfig(
+        seed=42,
+        world=WorldConfig(
+            dimensions=3,
+            size=(1600.0, 1600.0, 300.0),
+            terrain_physics=True,
+            gravity=0.9,
+            inertia=0.45,
+            water_drag=0.5,
+            agent_collision_radius=8.0,
+        ),
+        population=PopulationConfig(initial=12, max=12, base_metabolism=0.0, move_cost_per_unit=0.0),
+        decision=DecisionConfig(arm="disabled"),
+        evolution=EvolutionConfig(enabled=False),
+    )
+    engine = SimulationEngine(cfg)
+
+    # Verify resources sit on FBM terrain surface
+    res_z = engine.world.resources.positions[:, 2]
+    expected_res_z = terrain_height(
+        engine.world.resources.positions[:, 0],
+        engine.world.resources.positions[:, 1],
+        1600.0,
+        1600.0,
+        42,
+    )
+    assert np.allclose(res_z, expected_res_z)
+
+    # Drop agent 0 from high altitude -> gravity pulls it down toward ground
+    engine.agents.position[0] = np.array([800.0, 800.0, 220.0])
+    engine.agents.velocity[0] = np.array([0.0, 0.0, 0.0])
+    # Overlap agents 1 & 2 -> soft-body collision impulse pushes them apart
+    engine.agents.position[1] = np.array([820.0, 820.0, 40.0])
+    engine.agents.position[2] = np.array([821.0, 820.0, 40.0])
+    dist_before = float(np.linalg.norm(engine.agents.position[1, :2] - engine.agents.position[2, :2]))
+
+    for _ in range(5):
+        engine.step()
+
+    assert engine.agents.position[0, 2] < 220.0
+    assert engine.agents.velocity[0, 2] < 0.0
+    dist_after = float(np.linalg.norm(engine.agents.position[1, :2] - engine.agents.position[2, :2]))
+    assert dist_after > dist_before
+
+
+def test_city_plateau_and_building_collisions() -> None:
+    from app.simulation.terrain import CITY_GROUND_HEIGHT, city_building_boxes, terrain_height
+
+    cfg = SimulationConfig(
+        seed=42,
+        world=WorldConfig(
+            dimensions=3,
+            size=(6000.0, 6000.0, 320.0),
+            terrain_physics=True,
+            city_enabled=True,
+            agent_collision_radius=8.0,
+        ),
+        population=PopulationConfig(initial=16, max=16, base_metabolism=0.0, move_cost_per_unit=0.0),
+        decision=DecisionConfig(arm="disabled"),
+        evolution=EvolutionConfig(enabled=False),
+    )
+    engine = SimulationEngine(cfg)
+
+    boxes = city_building_boxes(6000.0, 6000.0, 42)
+    assert len(boxes) == 15
+    bx, by, hw, hd = boxes[0]
+
+    # Downtown interior samples flatten onto CITY_GROUND_HEIGHT
+    h = terrain_height(np.array([bx]), np.array([by]), 6000.0, 6000.0, 42, city_enabled=True)
+    assert abs(float(h[0]) - CITY_GROUND_HEIGHT) < 1e-6
+
+    # Place agent inside a building footprint -> AABB pushes it outside the building box
+    engine.agents.position[0] = np.array([bx + 2.0, by - 1.0, CITY_GROUND_HEIGHT])
+    engine.agents.velocity[0] = np.array([0.0, 0.0, 0.0])
+    engine.step()
+
+    px, py = float(engine.agents.position[0, 0]), float(engine.agents.position[0, 1])
+    outside_x = abs(px - bx) >= (hw + 3.0)
+    outside_y = abs(py - by) >= (hd + 3.0)
+    assert outside_x or outside_y
+
+

@@ -129,31 +129,44 @@ class GroupManager:
 
         events: list[dict[str, Any]] = []
         order = rng_tiebreak.permutation(np.asarray(join_slots, dtype=np.int32))
-        radius = social_cfg.interaction_radius
+        radius_sq = social_cfg.interaction_radius * social_cfg.interaction_radius
+        indep_slots = np.flatnonzero(agents.alive & (agents.group_id < 0)).tolist()
+        pos_buf = agents.position
+        gid_buf = agents.group_id
+        pref_buf = agents.genes_behavior
+        caches = memory._trust_cache
+        id_buf = agents.id
+        dims = self.dimensions
 
-        for slot_raw in order.tolist():
-            slot = int(slot_raw)
-            if not agents.alive[slot] or int(agents.group_id[slot]) >= 0:
+        for slot in order.tolist():
+            if not agents.alive[slot] or int(gid_buf[slot]) >= 0:
                 continue
 
-            pos = agents.position[slot]
+            pos = pos_buf[slot]
 
             # 1. Try nearest eligible existing group within interaction_radius.
             best_gid = -1
-            best_dist = radius
+            best_dist_sq = radius_sq
+            px = float(pos[0])
+            py = float(pos[1])
+            pz = float(pos[2]) if dims == 3 else 0.0
             for gid, grp in self.groups.items():
                 if not grp.member_slots:
                     continue
-                dist = float(np.linalg.norm(grp.centroid[: self.dimensions] - pos))
-                if dist <= best_dist and self._accepts_member(
+                c = grp.centroid
+                dx = float(c[0]) - px
+                dy = float(c[1]) - py
+                dz = (float(c[2]) - pz) if dims == 3 else 0.0
+                d_sq = dx * dx + dy * dy + dz * dz
+                if d_sq <= best_dist_sq and self._accepts_member(
                     grp, slot, agents, memory, social_cfg
                 ):
-                    best_dist = dist
+                    best_dist_sq = d_sq
                     best_gid = gid
 
             if best_gid >= 0:
                 grp = self.groups[best_gid]
-                agents.group_id[slot] = best_gid
+                gid_buf[slot] = best_gid
                 grp.member_slots.append(slot)
                 grp.join_count += 1
                 self.low_contrib_streak[slot] = 0
@@ -163,25 +176,28 @@ class GroupManager:
                         "event_type": "group_joined",
                         "metadata": {
                             "group_id": best_gid,
-                            "agent_id": int(agents.id[slot]),
+                            "agent_id": int(id_buf[slot]),
                         },
                     }
                 )
                 continue
 
             # 2. Otherwise try founding a new group with a nearby accepting independent.
-            indep_slots = np.flatnonzero(agents.alive & (agents.group_id < 0))
             best_partner = -1
-            best_partner_dist = radius
-            for other in indep_slots.tolist():
-                if other == slot:
+            best_partner_dist_sq = radius_sq
+            slot_id = int(id_buf[slot])
+            for other in indep_slots:
+                if other == slot or int(gid_buf[other]) >= 0:
                     continue
-                dist = float(np.linalg.norm(agents.position[other] - pos))
-                if dist <= best_partner_dist:
-                    trust = memory.get_trust(other, int(agents.id[slot]))
-                    partner_pref = float(agents.genes_behavior[other, 2])
-                    if trust >= social_cfg.trust_threshold or partner_pref >= 0.0:
-                        best_partner_dist = dist
+                op = pos_buf[other]
+                dx = float(op[0]) - px
+                dy = float(op[1]) - py
+                dz = (float(op[2]) - pz) if dims == 3 else 0.0
+                d_sq = dx * dx + dy * dy + dz * dz
+                if d_sq <= best_partner_dist_sq:
+                    trust = caches[other].get(slot_id, 0.5)
+                    if trust >= social_cfg.trust_threshold or float(pref_buf[other, 2]) >= 0.0:
+                        best_partner_dist_sq = d_sq
                         best_partner = other
 
             if best_partner >= 0:
@@ -277,36 +293,39 @@ class GroupManager:
                         adjust_mutual_trust(memory, agents, slot, m_slot, 0.02, tick)
 
         # Automatic pool withdrawals when starving/low-energy
+        e_buf = agents.energy
+        ema_buf = agents.contribution_ema
+        thresh = social_cfg.withdrawal_threshold
         for grp in self.groups.values():
             if grp.shared_pool <= 1e-6 or not grp.member_slots:
                 continue
-            group_mean_ema = float(
-                np.mean(agents.contribution_ema[grp.member_slots])
-            )
-            for slot in grp.member_slots:
+            needy = [s for s in grp.member_slots if float(e_buf[s]) < thresh]
+            if not needy:
+                continue
+            group_mean_ema = sum(float(ema_buf[s]) for s in grp.member_slots) / len(grp.member_slots)
+            for slot in needy:
                 if grp.shared_pool <= 1e-6:
                     break
-                if agents.energy[slot] < social_cfg.withdrawal_threshold:
-                    limit = compute_withdrawal_limit(
-                        float(agents.contribution_ema[slot]),
-                        group_mean_ema,
-                        social_cfg.withdrawal_cap,
-                        floor_ratio=social_cfg.withdrawal_floor_ratio,
+                limit = compute_withdrawal_limit(
+                    float(ema_buf[slot]),
+                    group_mean_ema,
+                    social_cfg.withdrawal_cap,
+                    floor_ratio=social_cfg.withdrawal_floor_ratio,
+                )
+                room = pop_cfg.energy_max - float(e_buf[slot])
+                withdraw = min(limit, room, grp.shared_pool)
+                if withdraw > 0.0:
+                    grp.shared_pool -= withdraw
+                    e_buf[slot] += withdraw
+                    update_contribution_ema(
+                        agents, slot, -withdraw, alpha=social_cfg.ema_alpha
                     )
-                    room = pop_cfg.energy_max - float(agents.energy[slot])
-                    withdraw = min(limit, room, grp.shared_pool)
-                    if withdraw > 0.0:
-                        grp.shared_pool -= withdraw
-                        agents.energy[slot] += withdraw
-                        update_contribution_ema(
-                            agents, slot, -withdraw, alpha=social_cfg.ema_alpha
-                        )
-                        if agents.contribution_ema[slot] < 0.0:
-                            for m_slot in grp.member_slots:
-                                if m_slot != slot:
-                                    adjust_mutual_trust(
-                                        memory, agents, slot, m_slot, -0.02, tick
-                                    )
+                    if ema_buf[slot] < 0.0:
+                        for m_slot in grp.member_slots:
+                            if m_slot != slot:
+                                adjust_mutual_trust(
+                                    memory, agents, slot, m_slot, -0.02, tick
+                                )
 
     def apply_membership_costs_and_expulsions(
         self,
@@ -316,14 +335,18 @@ class GroupManager:
         tick: int,
     ) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
+        cost = social_cfg.membership_cost
+        e_buf = agents.energy
         for gid, grp in list(self.groups.items()):
-            if not grp.member_slots:
+            slots = grp.member_slots
+            if not slots:
                 continue
-            if social_cfg.membership_cost > 0.0:
-                agents.energy[grp.member_slots] -= social_cfg.membership_cost
+            if cost > 0.0:
+                for s in slots:
+                    e_buf[s] -= cost
 
             expel_slots = evaluate_expulsions(
-                agents, grp.member_slots, self.low_contrib_streak, social_cfg
+                agents, slots, self.low_contrib_streak, social_cfg
             )
             for slot in expel_slots:
                 agents.group_id[slot] = -1
@@ -483,12 +506,20 @@ class GroupManager:
             if not np.any(has_mem):
                 continue
             pos_mat = agents.position[slots_arr]
-            for d_i in np.flatnonzero(has_mem).tolist():
-                donor_pos = pos_mat[d_i]
-                diffs = pos_mat - donor_pos
-                dists_sq = np.einsum("md,md->m", diffs, diffs)
-                for r_i in np.flatnonzero((dists_sq <= comm_r_sq)).tolist():
-                    if r_i != d_i:
+            p2 = np.einsum("md,md->m", pos_mat, pos_mat)
+            dists_sq = np.maximum(0.0, p2[:, None] + p2[None, :] - 2.0 * (pos_mat @ pos_mat.T))
+            np.fill_diagonal(dists_sq, np.inf)
+            d_indices, r_indices = np.nonzero(has_mem[:, None] & (dists_sq <= comm_r_sq))
+            if d_indices.size > 0:
+                if np.unique(r_indices).size == r_indices.size:
+                    memory.record_food_batch(
+                        slots_arr[r_indices],
+                        mem_pos[d_indices],
+                        mem_qty[d_indices] * mem_fresh[d_indices],
+                        tick,
+                    )
+                else:
+                    for d_i, r_i in zip(d_indices.tolist(), r_indices.tolist()):
                         memory.record_food(
                             int(slots_arr[r_i]),
                             mem_pos[d_i],
@@ -509,11 +540,12 @@ class GroupManager:
             if org_structure is not None:
                 grp.org_structure = org_structure
             positions = agents.position[grp.member_slots]
-            centroid = np.mean(positions, axis=0)
+            centroid = positions.sum(axis=0) / float(len(grp.member_slots))
             grp.centroid = centroid
             if not full_stats:
                 continue
-            spread = float(np.mean(np.linalg.norm(positions - centroid, axis=1)))
+            diffs = positions - centroid
+            spread = float(np.sqrt(np.einsum("md,md->m", diffs, diffs)).mean())
             grp.cohesion = float(np.exp(-spread / 150.0))
             internal_trust = group_internal_trust(memory, agents, grp.member_slots)
             turnover = grp.leave_count + grp.expel_count

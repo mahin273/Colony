@@ -21,9 +21,16 @@ from app.neural.rl import apply_within_lifetime_rl
 from app.simulation.environment import EnvironmentManager
 from app.simulation.hazards import HazardSystem
 from app.simulation.pheromone import PheromoneGrid
+from app.simulation.physics import apply_steering_inertia, step_terrain_physics
+from app.simulation.terrain import (
+    WATER_LEVEL,
+    city_building_boxes,
+    terrain_elevation,
+    terrain_height,
+)
 from app.simulation.world import ResourceType, World
 from app.social.competition import HeavyNodeContestTracker
-from app.social.free_rider import compute_cheater_metrics
+from app.social.free_rider import compute_cheater_metrics, update_contribution_ema
 from app.social.groups import GroupManager
 from app.social.territory import TerritoryInfluenceMap
 from app.social.trust import decay_relationships
@@ -35,7 +42,7 @@ class SimulationEngine:
     def __init__(self, config: SimulationConfig | None = None) -> None:
         self.config = config or SimulationConfig()
         self.rng = RNGStreams.from_seed(self.config.seed)
-        self.world = World(self.config.world, self.rng.world)
+        self.world = World(self.config.world, self.rng.world, terrain_seed=self.config.seed)
         self.pheromone = PheromoneGrid(
             self.world.size,
             cell_size=self.config.world.pheromone_cell_size,
@@ -68,6 +75,36 @@ class SimulationEngine:
             layer_sizes=layer_sizes if uses_nn else None,
             init_strategy=init_strategy,
         )
+        if self.config.world.terrain_physics and self.world.dimensions == 3:
+            n_init = self.config.population.initial
+            sx_w, sy_w = float(self.world.size[0]), float(self.world.size[1])
+            cand = self.rng.world.uniform(
+                [sx_w * 0.08, sy_w * 0.08], [sx_w * 0.92, sy_w * 0.92], size=(n_init * 8, 2)
+            )
+            elev = terrain_elevation(cand[:, 0], cand[:, 1], sx_w, sy_w, self.config.seed)
+            clear = np.ones(cand.shape[0], dtype=bool)
+            if self.config.world.city_enabled:
+                boxes = city_building_boxes(sx_w, sy_w, self.config.seed)
+                for b_idx in range(boxes.shape[0]):
+                    bx, by, hw, hd = boxes[b_idx]
+                    clear &= ~(
+                        (np.abs(cand[:, 0] - bx) < (hw + 6.0))
+                        & (np.abs(cand[:, 1] - by) < (hd + 6.0))
+                    )
+            land = np.flatnonzero(clear & (elev >= -0.05))
+            chosen_xy = cand[land[:n_init]] if land.size >= n_init else cand[:n_init]
+            self.agents.position[:n_init, :2] = chosen_xy
+            self.agents.position[:n_init, 2] = np.maximum(
+                WATER_LEVEL,
+                terrain_height(
+                    chosen_xy[:, 0],
+                    chosen_xy[:, 1],
+                    sx_w,
+                    sy_w,
+                    self.config.seed,
+                    city_enabled=self.config.world.city_enabled,
+                ),
+            )
         self.memory = AgentMemory(
             capacity=self.config.population.max,
             dimensions=self.world.dimensions,
@@ -142,51 +179,61 @@ class SimulationEngine:
             self.agents.last_reward[alive_mask] = 0.0
 
             if self.config.decision.arm != "disabled":
-                obs, cache = build_observations(
-                    agents=self.agents,
-                    memory=self.memory,
-                    resources=self.world.resources,
-                    pheromone=self.pheromone,
-                    world_size=self.world.size,
-                    world_cfg=self.config.world,
-                    pop_cfg=self.config.population,
-                    tick=self.tick,
-                    update_memory=True,
-                    group_manager=self.group_manager,
-                )
-                if self.config.decision.recurrent_memory_enabled:
-                    slots_a = cache.alive_slots
-                    self.agents.recurrent_state[slots_a] = (
-                        0.7 * self.agents.recurrent_state[slots_a]
-                        + 0.3 * np.tanh(obs[:, :8])
+                obs_interval = self.config.decision.obs_interval
+                run_decision = self.tick % obs_interval == 0
+                if not run_decision and self.config.world.hazards_enabled:
+                    danger_seen = self.memory.danger[alive_mask, :, self.world.dimensions + 1]
+                    if np.any(danger_seen == float(self.tick - 1)):
+                        run_decision = True
+                if run_decision:
+                    obs, cache = build_observations(
+                        agents=self.agents,
+                        memory=self.memory,
+                        resources=self.world.resources,
+                        pheromone=self.pheromone,
+                        world_size=self.world.size,
+                        world_cfg=self.config.world,
+                        pop_cfg=self.config.population,
+                        tick=self.tick,
+                        update_memory=True,
+                        group_manager=self.group_manager,
                     )
-                instincts = evaluate_instincts(
-                    agents=self.agents,
-                    memory=self.memory,
-                    resources=self.world.resources,
-                    cache=cache,
-                    world_cfg=self.config.world,
-                    pop_cfg=self.config.population,
-                    decision_cfg=self.config.decision,
-                    tick=self.tick,
-                    ticks_since_food=self.ticks_since_food,
-                    social_cfg=self.config.social,
-                    group_manager=self.group_manager,
-                )
-                breakdown = decide_actions(
-                    agents=self.agents,
-                    observations=obs,
-                    instincts=instincts,
-                    decision_cfg=self.config.decision,
-                    dimensions=self.world.dimensions,
-                    rng=self.rng.decisions,
-                    communication_enabled=self.config.world.communication_enabled,
-                )
-                self.last_decision_breakdown = breakdown
-                if self.config.world.communication_enabled:
-                    self._update_comm_signals(breakdown)
-                self._apply_action_velocities(breakdown, instincts, cache.pheromone_gradient)
-                resting_mask = self._resting_mask(alive_mask, breakdown)
+                    if self.config.decision.recurrent_memory_enabled:
+                        slots_a = cache.alive_slots
+                        self.agents.recurrent_state[slots_a] = (
+                            0.7 * self.agents.recurrent_state[slots_a]
+                            + 0.3 * np.tanh(obs[:, :8])
+                        )
+                    instincts = evaluate_instincts(
+                        agents=self.agents,
+                        memory=self.memory,
+                        resources=self.world.resources,
+                        cache=cache,
+                        world_cfg=self.config.world,
+                        pop_cfg=self.config.population,
+                        decision_cfg=self.config.decision,
+                        tick=self.tick,
+                        ticks_since_food=self.ticks_since_food,
+                        social_cfg=self.config.social,
+                        group_manager=self.group_manager,
+                    )
+                    breakdown = decide_actions(
+                        agents=self.agents,
+                        observations=obs,
+                        instincts=instincts,
+                        decision_cfg=self.config.decision,
+                        dimensions=self.world.dimensions,
+                        rng=self.rng.decisions,
+                        communication_enabled=self.config.world.communication_enabled,
+                    )
+                    self.last_decision_breakdown = breakdown
+                    if self.config.world.communication_enabled:
+                        self._update_comm_signals(breakdown)
+                    self._apply_action_velocities(breakdown, instincts, cache.pheromone_gradient)
+                    resting_mask = self._resting_mask(alive_mask, breakdown)
+                else:
+                    breakdown = None
+                    resting_mask = alive_mask & (self.agents.current_action == int(ActionType.REST))
             else:
                 breakdown = None
                 resting_mask = np.zeros_like(alive_mask)
@@ -231,6 +278,13 @@ class SimulationEngine:
                 )
             else:
                 self._resolve_group_maintenance()
+                if self.config.decision.arm != "disabled":
+                    alive_slots_act = np.flatnonzero(alive_mask)
+                    self.memory.record_action_batch(
+                        alive_slots_act,
+                        self.agents.current_action[alive_slots_act],
+                        self.agents.last_reward[alive_slots_act],
+                    )
 
             self._update_energy_and_age(alive_mask, path_costs, resting_mask)
             decay_relationships(self.memory, alive_mask)
@@ -273,12 +327,18 @@ class SimulationEngine:
             {"id": grp.id, "member_count": len(grp.member_slots)}
             for grp in self.group_manager.groups.values()
         ]
-        alive_now_slots = np.flatnonzero(self.agents.alive)
-        agent_lineages = {
-            int(self.agents.id[s]): int(self.agents.root_lineage_id[s])
-            for s in alive_now_slots.tolist()
-        }
         tick_evts = self.events_log[self._tick_events_start_idx :]
+        has_heavy_claim = any(
+            evt.get("event_type") == "heavy_node_claimed" for evt in tick_evts
+        )
+        if has_heavy_claim:
+            alive_now_slots = np.flatnonzero(self.agents.alive)
+            agent_lineages = {
+                int(self.agents.id[s]): int(self.agents.root_lineage_id[s])
+                for s in alive_now_slots.tolist()
+            }
+        else:
+            agent_lineages = {}
         new_highlights = self.highlight_detector.evaluate(
             tick=self.tick,
             metrics=current_metrics,
@@ -385,15 +445,11 @@ class SimulationEngine:
         slots = breakdown.alive_slots
         actions = breakdown.chosen_actions
         self.agents.current_action[slots] = actions
+        prev_vel = self.agents.velocity[slots].copy() if self.config.world.terrain_physics else None
         speeds = max_speed * np.clip(breakdown.move_intensity, 0.25, 1.0)
 
-        # 1. Stationary actions (REST, JOIN_GROUP, LEAVE_GROUP, SHARE)
-        stationary = (
-            (actions == int(ActionType.REST))
-            | (actions == int(ActionType.JOIN_GROUP))
-            | (actions == int(ActionType.LEAVE_GROUP))
-            | (actions == int(ActionType.SHARE))
-        )
+        # 1. Stationary action (REST only; social signals/pool actions don't freeze transit)
+        stationary = actions == int(ActionType.REST)
         if np.any(stationary):
             self.agents.velocity[slots[stationary]] = 0.0
 
@@ -410,50 +466,77 @@ class SimulationEngine:
                 vel[valid] = (deltas[valid] / dists[valid, None]) * sf_speeds[:, None]
             self.agents.velocity[sf_slots] = vel
 
-        # 3. Remaining actions (SEEK_HEAVY, FLEE, FOLLOW_TRAIL, EXPLORE)
-        handled = stationary | seek_food_mask
+        # 3. Remaining actions vectorized: FLEE, SEEK_HEAVY, FOLLOW_TRAIL, EXPLORE
+        flee_mask = (actions == int(ActionType.FLEE)) & instincts.has_flee_vector
+        if np.any(flee_mask):
+            self.agents.velocity[slots[flee_mask]] = (
+                instincts.flee_vectors[flee_mask] * speeds[flee_mask, None]
+            )
+
+        heavy_mask = (actions == int(ActionType.SEEK_HEAVY)) & instincts.has_heavy_target
+        if np.any(heavy_mask):
+            h_slots = slots[heavy_mask]
+            h_deltas = instincts.heavy_targets[heavy_mask] - self.agents.position[h_slots]
+            h_dists = np.sqrt(np.einsum("ad,ad->a", h_deltas, h_deltas))
+            h_valid = h_dists > 1e-9
+            h_vel = np.zeros_like(h_deltas)
+            if np.any(h_valid):
+                h_sp = np.minimum(speeds[heavy_mask][h_valid], h_dists[h_valid])
+                h_vel[h_valid] = (h_deltas[h_valid] / h_dists[h_valid, None]) * h_sp[:, None]
+            self.agents.velocity[h_slots] = h_vel
+
+        trail_mask = actions == int(ActionType.FOLLOW_TRAIL)
+        trail_active = np.zeros_like(trail_mask)
+        if np.any(trail_mask):
+            grads = pheromone_grad[trail_mask]
+            gn_sq = np.einsum("ad,ad->a", grads, grads)
+            g_ok = gn_sq > 1e-12
+            if np.any(g_ok):
+                t_rows = np.flatnonzero(trail_mask)[g_ok]
+                trail_active[t_rows] = True
+                self.agents.velocity[slots[t_rows]] = (
+                    grads[g_ok] / np.sqrt(gn_sq[g_ok])[:, None]
+                ) * speeds[t_rows, None]
+
+        handled = stationary | seek_food_mask | flee_mask | heavy_mask | trail_active
         if np.all(handled):
             return
 
-        for row in np.flatnonzero(~handled).tolist():
-            slot = int(slots[row])
-            action = int(actions[row])
-            speed = float(speeds[row])
+        exp_mask = ~handled
+        e_slots = slots[exp_mask]
+        delta_e = self.explore_targets[e_slots] - self.agents.position[e_slots]
+        dist_e_sq = np.einsum("ad,ad->a", delta_e, delta_e)
+        need_new = (self.explore_ttl[e_slots] <= 0) | (dist_e_sq < 225.0)
+        if np.any(need_new):
+            new_slots = e_slots[need_new]
+            k_new = new_slots.size
+            targets = self.rng.decisions.uniform(0.0, self.world.size, size=(k_new, dims))
+            if dims == 3:
+                pref_alt = np.clip(self.agents.genes_behavior[new_slots, 7], 0.05, 0.95)
+                z_max = float(self.world.size[2])
+                z_samples = self.rng.decisions.normal(pref_alt * z_max, z_max * 0.2)
+                targets[:, 2] = np.clip(z_samples, 0.0, z_max)
+            self.explore_targets[new_slots] = targets
+            self.explore_ttl[new_slots] = 35
+        keep_slots = e_slots[~need_new]
+        if keep_slots.size > 0:
+            self.explore_ttl[keep_slots] -= 1
 
-            if action == int(ActionType.FLEE) and instincts.has_flee_vector[row]:
-                self.agents.velocity[slot] = instincts.flee_vectors[row] * speed
-                continue
+        final_deltas = self.explore_targets[e_slots] - self.agents.position[e_slots]
+        f_dists = np.sqrt(np.einsum("ad,ad->a", final_deltas, final_deltas))
+        f_valid = f_dists > 1e-9
+        e_vel = np.zeros_like(final_deltas)
+        if np.any(f_valid):
+            e_sp = np.minimum(speeds[exp_mask][f_valid] * 0.85, f_dists[f_valid])
+            e_vel[f_valid] = (final_deltas[f_valid] / f_dists[f_valid, None]) * e_sp[:, None]
+        self.agents.velocity[e_slots] = e_vel
 
-            if action == int(ActionType.SEEK_HEAVY) and instincts.has_heavy_target[row]:
-                self._steer_toward(slot, instincts.heavy_targets[row], speed)
-                continue
-
-            if action == int(ActionType.FOLLOW_TRAIL):
-                grad = pheromone_grad[row]
-                norm = float(np.dot(grad, grad))
-                if norm > 1e-12:
-                    self.agents.velocity[slot] = (grad / np.sqrt(norm)) * speed
-                    continue
-
-            delta_e = self.explore_targets[slot] - self.agents.position[slot]
-            dist_e_sq = float(np.dot(delta_e, delta_e))
-            if self.explore_ttl[slot] <= 0 or dist_e_sq < 225.0:
-                target = self.rng.decisions.uniform(0.0, self.world.size)
-                if dims == 3:
-                    pref_alt = float(self.agents.genes_behavior[slot, 7])
-                    pref_alt = 0.05 if pref_alt < 0.05 else (0.95 if pref_alt > 0.95 else pref_alt)
-                    z_sample = self.rng.decisions.normal(
-                        pref_alt * self.world.size[2],
-                        self.world.size[2] * 0.2,
-                    )
-                    z_max = float(self.world.size[2])
-                    target[2] = 0.0 if z_sample < 0.0 else (z_max if z_sample > z_max else z_sample)
-                self.explore_targets[slot] = target
-                self.explore_ttl[slot] = 35
-            else:
-                self.explore_ttl[slot] -= 1
-
-            self._steer_toward(slot, self.explore_targets[slot], speed * 0.85)
+        if prev_vel is not None and self.world.dimensions == 3:
+            desired_xy = self.agents.velocity[slots, :2]
+            self.agents.velocity[slots, :2] = apply_steering_inertia(
+                prev_vel[:, :2], desired_xy, self.config.world.inertia
+            )
+            self.agents.velocity[slots, 2] = prev_vel[:, 2]
 
     def _steer_toward(self, slot: int, target: np.ndarray, speed: float) -> None:
         delta = target - self.agents.position[slot]
@@ -491,7 +574,24 @@ class SimulationEngine:
             self.agents.energy[dep_slots] -= dep_amounts * 0.02
 
     def _resolve_movement(self, alive_mask: np.ndarray) -> np.ndarray:
-        """Move alive agents, reflect on boundaries (W1), and return path costs (W2)."""
+        """Move alive agents, apply optional Newtonian terrain physics, reflect boundaries, and return path costs."""
+        if self.config.world.terrain_physics:
+            costs = step_terrain_physics(
+                self.agents.position,
+                self.agents.velocity,
+                alive_mask,
+                self.world.config,
+                self.config.population,
+                self.world.size,
+                terrain_seed=self.config.seed,
+            )
+            self.world.reflect_boundaries(
+                self.agents.position, self.agents.velocity, alive_mask
+            )
+            self.environment.resolve_obstacle_collisions(
+                self.agents.position, self.agents.velocity, alive_mask
+            )
+            return costs
         prev_pos = self.agents.position[alive_mask].copy()
         self.agents.position[alive_mask] += self.agents.velocity[alive_mask]
         self.world.reflect_boundaries(
@@ -530,8 +630,9 @@ class SimulationEngine:
 
         agent_pos = self.agents.position[shuffled_slots]
         res_pos = res.positions[edible_indices]
-        diffs = res_pos[None, :, :] - agent_pos[:, None, :]
-        dist_sq = np.einsum("ard,ard->ar", diffs, diffs)
+        a_n2 = np.einsum("ad,ad->a", agent_pos, agent_pos)
+        r_n2 = np.einsum("rd,rd->r", res_pos, res_pos)
+        dist_sq = np.maximum(0.0, a_n2[:, None] + r_n2[None, :] - 2.0 * (agent_pos @ res_pos.T))
         nearest_col = np.argmin(dist_sq, axis=1)
         nearest_dist_sq = dist_sq[np.arange(shuffled_slots.size), nearest_col]
         harvest_radius_sq = harvest_radius * harvest_radius
@@ -579,8 +680,6 @@ class SimulationEngine:
                 self.agents.last_reward[slot] += net
                 if grp is not None:
                     grp.shared_pool += tax
-                    from app.social.free_rider import update_contribution_ema
-
                     update_contribution_ema(
                         self.agents, slot, tax, alpha=self.config.social.ema_alpha
                     )

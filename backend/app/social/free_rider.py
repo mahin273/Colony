@@ -57,13 +57,15 @@ def evaluate_expulsions(
 ) -> list[int]:
     """Track consecutive low-contribution ticks and return slots eligible for expulsion."""
     expel_slots: list[int] = []
+    emas = agents.contribution_ema
+    theta = social_cfg.theta_expel
+    expel_on = social_cfg.expulsion
+    t_exp = social_cfg.t_expel
     for slot in member_slots:
-        if agents.contribution_ema[slot] < social_cfg.theta_expel:
-            low_contrib_streak[slot] += 1
-            if (
-                social_cfg.expulsion
-                and int(low_contrib_streak[slot]) >= social_cfg.t_expel
-            ):
+        if float(emas[slot]) < theta:
+            streak = int(low_contrib_streak[slot]) + 1
+            low_contrib_streak[slot] = streak
+            if expel_on and streak >= t_exp:
                 expel_slots.append(slot)
         else:
             low_contrib_streak[slot] = 0

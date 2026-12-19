@@ -5,11 +5,17 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
+    chunkSizeWarningLimit: 750,
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ["three"],
-          "react-vendor": ["react", "react-dom"],
+        manualChunks(id) {
+          if (id.includes("node_modules/three-stdlib")) return "three-stdlib";
+          if (id.includes("node_modules/@react-three/drei")) return "r3f-drei";
+          if (id.includes("node_modules/@react-three/fiber")) return "r3f-fiber";
+          if (id.includes("node_modules/three")) return "three";
+          if (id.includes("node_modules/react-dom") || id.includes("node_modules/react/")) {
+            return "react-vendor";
+          }
         },
       },
     },

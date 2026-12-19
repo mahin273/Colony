@@ -43,6 +43,12 @@ class WorldConfig(BaseModel):
     communication_enabled: bool = False
     comm_range: float = Field(default=130.0, gt=0.0)
     comm_interference: float = Field(default=0.0, ge=0.0, le=1.0)
+    terrain_physics: bool = False
+    city_enabled: bool = False
+    gravity: float = Field(default=0.85, ge=0.0)
+    inertia: float = Field(default=0.42, ge=0.0, le=0.95)
+    water_drag: float = Field(default=0.45, ge=0.0, le=0.95)
+    agent_collision_radius: float = Field(default=5.5, ge=0.0)
 
     @model_validator(mode="after")
     def validate_size_matches_dimensions(self) -> "WorldConfig":
@@ -99,6 +105,7 @@ class DecisionConfig(BaseModel):
     energy_reserve: float = Field(default=5.0, ge=0.0)
     hidden_layers: tuple[int, int] = (32, 16)
     instincts_enabled: tuple[str, ...] = DEFAULT_INSTINCTS
+    obs_interval: int = Field(default=2, ge=1)
     hybrid_rl_enabled: bool = False
     rl_lr: float = Field(default=0.01, gt=0.0)
     recurrent_memory_enabled: bool = False
@@ -134,27 +141,28 @@ class SocialConfig(BaseModel):
     """Voluntary group formation, shared pool, free-rider, and heavy-node parameters."""
 
     group_formation: bool = True
-    membership_cost: float = Field(default=0.02, ge=0.0)
-    pool_tax: float = Field(default=0.10, ge=0.0, le=1.0)
+    membership_cost: float = Field(default=0.01, ge=0.0)
+    pool_tax: float = Field(default=0.08, ge=0.0, le=1.0)
     expulsion: bool = True
     membership_policy: Literal["open", "trust_threshold"] = "trust_threshold"
     trust_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
     interaction_radius: float = Field(default=80.0, gt=0.0)
     theta_expel: float = Field(default=-0.5)
     t_expel: int = Field(default=40, ge=1)
-    withdrawal_threshold: float = Field(default=35.0, ge=0.0)
+    withdrawal_threshold: float = Field(default=65.0, ge=0.0)
     withdrawal_cap: float = Field(default=12.0, gt=0.0)
     withdrawal_floor_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
     share_amount: float = Field(default=8.0, gt=0.0)
     ema_alpha: float = Field(default=0.15, gt=0.0, le=1.0)
     k_opt: int = Field(default=4, ge=1)
     overcrowd_rho: float = Field(default=0.25, ge=0.0)
+    adhoc_effort_factor: float = Field(default=0.35, gt=0.0, le=1.0)
     heavy_effort_required: float = Field(default=12.0, gt=0.0)
-    heavy_yield_per_claim: float = Field(default=90.0, gt=0.0)
+    heavy_yield_per_claim: float = Field(default=150.0, gt=0.0)
     territory_enabled: bool = True
     territory_cell_size: float = Field(default=100.0, gt=0.0)
     territory_decay: float = Field(default=0.99, ge=0.0, le=1.0)
-    territory_bonus_max: float = Field(default=0.15, ge=0.0, le=1.0)
+    territory_bonus_max: float = Field(default=0.20, ge=0.0, le=1.0)
     org_structure: Literal["leaderless", "centralized", "distributed", "representative"] = "leaderless"
     merge_groups_enabled: bool = False
     merge_distance: float = Field(default=120.0, gt=0.0)

@@ -32,6 +32,7 @@ class AgentMemory:
         self.relationships[:, :, 0] = -1.0
         self.relationships[:, :, 1] = NEUTRAL_TRUST
         self.relationships[:, :, 3] = -1.0
+        self._trust_cache: list[dict[int, float]] = [{} for _ in range(capacity)]
 
         # Action history ring buffer: (action, reward)
         self.action_history = np.zeros((capacity, HISTORY_SLOTS, 2), dtype=np.float64)
@@ -46,6 +47,7 @@ class AgentMemory:
         self.relationships[slot, :, 0] = -1.0
         self.relationships[slot, :, 1] = NEUTRAL_TRUST
         self.relationships[slot, :, 3] = -1.0
+        self._trust_cache[slot].clear()
         self.action_history[slot].fill(0.0)
         self.history_ptr[slot] = 0
 
@@ -220,12 +222,21 @@ class AgentMemory:
         best_fresh = freshness[rows, best_slot]
         return has_mem, best_pos, best_qty, best_fresh
 
+    def rebuild_trust_cache(self) -> None:
+        """Rebuild fast trust lookup dictionaries from `relationships` array."""
+        rels = self.relationships
+        caches = self._trust_cache
+        for s in range(self.capacity):
+            d: dict[int, float] = {}
+            entries = rels[s]
+            for i in range(REL_SLOTS):
+                oid = int(entries[i, 0])
+                if oid >= 0:
+                    d[oid] = float(entries[i, 1])
+            caches[s] = d
+
     def get_trust(self, slot: int, other_id: int) -> float:
-        entries = self.relationships[slot]
-        for i in range(REL_SLOTS):
-            if int(entries[i, 0]) == other_id:
-                return float(entries[i, 1])
-        return NEUTRAL_TRUST
+        return self._trust_cache[slot].get(other_id, NEUTRAL_TRUST)
 
     def update_trust(
         self, slot: int, other_id: int, delta: float, tick: int
@@ -245,15 +256,24 @@ class AgentMemory:
                 oldest_tick = entries[i, 3]
                 target = i
 
-        if int(entries[target, 0]) != other_id:
+        prev_oid = int(entries[target, 0])
+        if prev_oid != other_id:
+            if prev_oid >= 0:
+                self._trust_cache[slot].pop(prev_oid, None)
             entries[target, 0] = float(other_id)
             entries[target, 1] = NEUTRAL_TRUST
             entries[target, 2] = 0.0
 
-        entries[target, 1] = float(np.clip(entries[target, 1] + delta, 0.0, 1.0))
+        val = float(entries[target, 1]) + delta
+        if val < 0.0:
+            val = 0.0
+        elif val > 1.0:
+            val = 1.0
+        entries[target, 1] = val
         entries[target, 2] += 1.0
         entries[target, 3] = float(tick)
-        return float(entries[target, 1])
+        self._trust_cache[slot][other_id] = val
+        return val
 
     def record_action(self, slot: int, action: int, reward: float) -> None:
         ptr = int(self.history_ptr[slot]) % HISTORY_SLOTS

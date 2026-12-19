@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import warnings
 from typing import Any
 
 import numpy as np
@@ -49,11 +50,13 @@ def compare_conditions_to_baseline(
         else:
             sd1 = float(np.std(vals, ddof=1))
             sd0 = float(np.std(base_vals, ddof=1))
-            if sd1 == 0.0 and sd0 == 0.0:
-                p_value = 1.0 if diff_mean == 0.0 else 0.0
+            if sd1 < 1e-12 and sd0 < 1e-12:
+                p_value = 1.0 if abs(diff_mean) < 1e-12 else 0.0
                 cohens_d = 0.0
             else:
-                t_res = stats.ttest_ind(vals, base_vals, equal_var=False)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)
+                    t_res = stats.ttest_ind(vals, base_vals, equal_var=False)
                 raw_p = float(t_res.pvalue)
                 p_value = raw_p if np.isfinite(raw_p) else 1.0
                 pooled_sd = float(
