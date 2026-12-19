@@ -144,13 +144,14 @@ export function terrainSampleAt(
   let cityBlend = 0;
   if (cityEnabled) {
     const { cx, cy, half } = cityZoneBounds(sx, sy);
-    const dx = Math.max(0, Math.abs(wx - cx) - half);
-    const dy = Math.max(0, Math.abs(wy - cy) - half);
+    const apron = half + 105;
+    const dx = Math.max(0, Math.abs(wx - cx) - apron);
+    const dy = Math.max(0, Math.abs(wy - cy) - apron);
     const dist = Math.hypot(dx, dy);
-    const rawB = Math.min(1, Math.max(0, 1 - dist / 180));
+    const rawB = Math.min(1, Math.max(0, 1 - dist / 200));
     cityBlend = rawB * rawB * (3 - 2 * rawB);
     height = height * (1 - cityBlend) + CITY_GROUND_HEIGHT * cityBlend;
-    rgb = lerpRgb(rgb, [74, 82, 94], cityBlend * 0.85);
+    rgb = lerpRgb(rgb, [58, 66, 76], cityBlend * 0.92);
   }
 
   return { elevation, height, rgb, cityBlend };

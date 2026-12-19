@@ -11,32 +11,33 @@ const CAR_PALETTE = [
   "#eab308",
   "#10b981",
   "#f8fafc",
-  "#334155",
+  "#1e293b",
   "#f97316",
-  "#6366f1",
+  "#a855f7",
 ];
 
 function buildVehicleAndPropGeometries(): {
   carBodyGeo: THREE.BufferGeometry;
   carCabinGeo: THREE.BufferGeometry;
-  carLightGeo: THREE.BufferGeometry;
+  carHeadGeo: THREE.BufferGeometry;
+  carTailGeo: THREE.BufferGeometry;
   boatHullGeo: THREE.BufferGeometry;
   lampPoleGeo: THREE.BufferGeometry;
   lampBulbGeo: THREE.BufferGeometry;
 } {
-  const chassis = new THREE.BoxGeometry(1.45, 0.52, 3.3).toNonIndexed();
-  chassis.translate(0, 0.46, 0);
+  const chassis = new THREE.BoxGeometry(1.48, 0.50, 3.35).toNonIndexed();
+  chassis.translate(0, 0.45, 0);
   const carBodyGeo = mergeGeometries([chassis], false)!;
   chassis.dispose();
 
-  const cab = new THREE.BoxGeometry(1.22, 0.44, 1.65).toNonIndexed();
-  cab.translate(0, 0.92, -0.15);
+  const cab = new THREE.BoxGeometry(1.22, 0.42, 1.62).toNonIndexed();
+  cab.translate(0, 0.90, -0.15);
   const wheels: THREE.BufferGeometry[] = [];
   for (const [wx, wz] of [
-    [-0.74, 0.98],
-    [0.74, 0.98],
-    [-0.74, -0.98],
-    [0.74, -0.98],
+    [-0.75, 1.0],
+    [0.75, 1.0],
+    [-0.75, -1.0],
+    [0.75, -1.0],
   ]) {
     const w = new THREE.CylinderGeometry(0.28, 0.28, 0.22, 10).toNonIndexed();
     w.rotateZ(Math.PI / 2);
@@ -48,12 +49,20 @@ function buildVehicleAndPropGeometries(): {
   for (const w of wheels) w.dispose();
 
   const hlL = new THREE.BoxGeometry(0.24, 0.12, 0.08).toNonIndexed();
-  hlL.translate(-0.46, 0.50, 1.66);
+  hlL.translate(-0.46, 0.50, 1.68);
   const hlR = new THREE.BoxGeometry(0.24, 0.12, 0.08).toNonIndexed();
-  hlR.translate(0.46, 0.50, 1.66);
-  const carLightGeo = mergeGeometries([hlL, hlR], false)!;
+  hlR.translate(0.46, 0.50, 1.68);
+  const carHeadGeo = mergeGeometries([hlL, hlR], false)!;
   hlL.dispose();
   hlR.dispose();
+
+  const tlL = new THREE.BoxGeometry(0.32, 0.12, 0.08).toNonIndexed();
+  tlL.translate(-0.44, 0.52, -1.68);
+  const tlR = new THREE.BoxGeometry(0.32, 0.12, 0.08).toNonIndexed();
+  tlR.translate(0.44, 0.52, -1.68);
+  const carTailGeo = mergeGeometries([tlL, tlR], false)!;
+  tlL.dispose();
+  tlR.dispose();
 
   const hull = new THREE.BoxGeometry(2.0, 0.72, 4.9).toNonIndexed();
   hull.translate(0, 0.24, 0);
@@ -69,20 +78,97 @@ function buildVehicleAndPropGeometries(): {
   bow.dispose();
   deckCab.dispose();
 
-  const pole = new THREE.CylinderGeometry(0.28, 0.38, 12.0, 6).toNonIndexed();
+  const pole = new THREE.CylinderGeometry(0.26, 0.36, 12.0, 6).toNonIndexed();
   pole.translate(0, 6.0, 0);
-  const arm = new THREE.BoxGeometry(3.2, 0.28, 0.28).toNonIndexed();
+  const arm = new THREE.BoxGeometry(3.2, 0.26, 0.26).toNonIndexed();
   arm.translate(1.4, 11.8, 0);
   const lampPoleGeo = mergeGeometries([pole, arm], false)!;
   pole.dispose();
   arm.dispose();
 
-  const bulb = new THREE.SphereGeometry(0.65, 8, 6).toNonIndexed();
+  const bulb = new THREE.SphereGeometry(0.6, 8, 6).toNonIndexed();
   bulb.translate(2.7, 11.55, 0);
   const lampBulbGeo = mergeGeometries([bulb], false)!;
   bulb.dispose();
 
-  return { carBodyGeo, carCabinGeo, carLightGeo, boatHullGeo, lampPoleGeo, lampBulbGeo };
+  return { carBodyGeo, carCabinGeo, carHeadGeo, carTailGeo, boatHullGeo, lampPoleGeo, lampBulbGeo };
+}
+
+function PatrolHelicopter({
+  cx,
+  cy,
+  radius,
+  altitude,
+  phaseOffset,
+  speed,
+}: {
+  cx: number;
+  cy: number;
+  radius: number;
+  altitude: number;
+  phaseOffset: number;
+  speed: number;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const rotorRef = useRef<THREE.Mesh>(null);
+  const tailRotorRef = useRef<THREE.Mesh>(null);
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime() * speed + phaseOffset;
+    if (groupRef.current) {
+      const px = cx + Math.cos(t) * radius;
+      const pz = cy + Math.sin(t * 0.85) * radius * 0.82;
+      const vx = -Math.sin(t) * radius;
+      const vz = Math.cos(t * 0.85) * radius * 0.82 * 0.85;
+      groupRef.current.position.set(px, altitude + Math.sin(t * 2.2) * 8, pz);
+      groupRef.current.rotation.set(0.08, Math.atan2(vx, vz), 0);
+    }
+    if (rotorRef.current) {
+      rotorRef.current.rotation.y = clock.getElapsedTime() * 18;
+    }
+    if (tailRotorRef.current) {
+      tailRotorRef.current.rotation.x = clock.getElapsedTime() * 24;
+    }
+  });
+
+  return (
+    <group ref={groupRef} scale={2.4}>
+      {/* Sleek fuselage */}
+      <mesh castShadow>
+        <boxGeometry args={[2.2, 2.0, 5.2]} />
+        <meshPhysicalMaterial color="#1e293b" roughness={0.22} metalness={0.75} clearcoat={0.8} />
+      </mesh>
+      {/* Tinted cockpit dome */}
+      <mesh position={[0, -0.1, 2.6]}>
+        <sphereGeometry args={[1.15, 10, 8]} />
+        <meshPhysicalMaterial color="#0284c7" roughness={0.08} metalness={0.5} clearcoat={1.0} />
+      </mesh>
+      {/* Tail boom */}
+      <mesh position={[0, 0.3, -4.8]}>
+        <boxGeometry args={[0.55, 0.65, 5.6]} />
+        <meshStandardMaterial color="#334155" roughness={0.35} metalness={0.7} />
+      </mesh>
+      {/* Main spinning rotor */}
+      <mesh ref={rotorRef} position={[0, 1.35, 0]}>
+        <boxGeometry args={[14.5, 0.12, 0.45]} />
+        <meshStandardMaterial color="#0f172a" roughness={0.4} metalness={0.8} />
+      </mesh>
+      {/* Tail rotor */}
+      <mesh ref={tailRotorRef} position={[0.45, 0.5, -7.4]}>
+        <boxGeometry args={[0.1, 2.6, 0.25]} />
+        <meshStandardMaterial color="#cbd5e1" />
+      </mesh>
+      {/* Strobe & spotlight */}
+      <mesh position={[0, -1.05, 2.4]}>
+        <sphereGeometry args={[0.38, 8, 6]} />
+        <meshBasicMaterial color={[2.5, 2.2, 1.4]} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0.9, -7.3]}>
+        <sphereGeometry args={[0.25, 8, 6]} />
+        <meshBasicMaterial color={[2.8, 0.35, 0.35]} toneMapped={false} />
+      </mesh>
+    </group>
+  );
 }
 
 export function CityAndOceanProps({
@@ -100,40 +186,54 @@ export function CityAndOceanProps({
   const { cx, cy, half } = useMemo(() => cityZoneBounds(sx, sy), [sx, sy]);
   const buildings = useMemo(() => cityBuildingBoxes(sx, sy, seed), [sx, sy, seed]);
   const roadTex = useMemo(() => createRoadTexture(), []);
-  const { map: facadeMap, emissiveMap: facadeEmissive } = useMemo(
+  const { map: facadeMap, emissiveMap: facadeEmissive, normalMap: facadeNormal } = useMemo(
     () => createBuildingFacadeTextures(),
     [],
   );
-  const { carBodyGeo, carCabinGeo, carLightGeo, boatHullGeo, lampPoleGeo, lampBulbGeo } = useMemo(
-    () => buildVehicleAndPropGeometries(),
-    [],
-  );
+  const {
+    carBodyGeo,
+    carCabinGeo,
+    carHeadGeo,
+    carTailGeo,
+    boatHullGeo,
+    lampPoleGeo,
+    lampBulbGeo,
+  } = useMemo(() => buildVehicleAndPropGeometries(), []);
 
-  // Clone scaled textures so curtain-wall repeat aligns properly on towers vs low-rises
   const towerTex = useMemo(() => {
     const t = facadeMap.clone();
-    t.repeat.set(1, 3);
+    t.repeat.set(1, 2);
     t.needsUpdate = true;
     return t;
   }, [facadeMap]);
 
   const towerEmissive = useMemo(() => {
     const t = facadeEmissive.clone();
-    t.repeat.set(1, 3);
+    t.repeat.set(1, 2);
     t.needsUpdate = true;
     return t;
   }, [facadeEmissive]);
+
+  const towerNormal = useMemo(() => {
+    const t = facadeNormal.clone();
+    t.repeat.set(1, 2);
+    t.needsUpdate = true;
+    return t;
+  }, [facadeNormal]);
 
   useEffect(() => {
     return () => {
       roadTex.dispose();
       facadeMap.dispose();
       facadeEmissive.dispose();
+      facadeNormal.dispose();
       towerTex.dispose();
       towerEmissive.dispose();
+      towerNormal.dispose();
       carBodyGeo.dispose();
       carCabinGeo.dispose();
-      carLightGeo.dispose();
+      carHeadGeo.dispose();
+      carTailGeo.dispose();
       boatHullGeo.dispose();
       lampPoleGeo.dispose();
       lampBulbGeo.dispose();
@@ -142,11 +242,14 @@ export function CityAndOceanProps({
     roadTex,
     facadeMap,
     facadeEmissive,
+    facadeNormal,
     towerTex,
     towerEmissive,
+    towerNormal,
     carBodyGeo,
     carCabinGeo,
-    carLightGeo,
+    carHeadGeo,
+    carTailGeo,
     boatHullGeo,
     lampPoleGeo,
     lampBulbGeo,
@@ -166,17 +269,15 @@ export function CityAndOceanProps({
     return segs;
   }, [cx, cy, half, cell, roadWidth]);
 
-  // Outgoing coastal bridge & eastbound highway segments following terrain
   const highwayPillars = useMemo(() => {
     const segs: { x: number; y: number; z: number; rotY: number; tilt: number; len: number }[] = [];
-    // Eastbound highway leaving downtown toward countryside hills
-    const steps = 10;
+    const steps = 12;
     const stepLen = 95;
     let prevX = cx + half;
-    let prevY = CITY_GROUND_HEIGHT + 0.12;
+    let prevY = CITY_GROUND_HEIGHT + 0.14;
     for (let s = 1; s <= steps; s++) {
       const nx = cx + half + s * stepLen;
-      const ny = Math.max(WATER_LEVEL + 4.5, terrainSurfaceY(nx, cy, sx, sy, seed, false) + 1.2);
+      const ny = Math.max(WATER_LEVEL + 4.5, terrainSurfaceY(nx, cy, sx, sy, seed, true) + 0.65);
       const dy = ny - prevY;
       const dist = Math.hypot(stepLen, dy);
       segs.push({
@@ -193,7 +294,6 @@ export function CityAndOceanProps({
     return segs;
   }, [cx, cy, half, sx, sy, seed]);
 
-  // Populate avenue streetlights
   const lampPoleRef = useRef<THREE.InstancedMesh>(null);
   const lampBulbRef = useRef<THREE.InstancedMesh>(null);
   const lampCount = useMemo(() => {
@@ -228,12 +328,13 @@ export function CityAndOceanProps({
 
   const carBodyRef = useRef<THREE.InstancedMesh>(null);
   const carCabRef = useRef<THREE.InstancedMesh>(null);
-  const carLightRef = useRef<THREE.InstancedMesh>(null);
+  const carHeadRef = useRef<THREE.InstancedMesh>(null);
+  const carTailRef = useRef<THREE.InstancedMesh>(null);
   const boatRef = useRef<THREE.InstancedMesh>(null);
   const carDummy = useMemo(() => new THREE.Object3D(), []);
   const carColor = useMemo(() => new THREE.Color(), []);
 
-  const CAR_COUNT = 42;
+  const CAR_COUNT = 44;
   const BOAT_COUNT = 12;
 
   useEffect(() => {
@@ -250,7 +351,7 @@ export function CityAndOceanProps({
     if (!showVehicles) return;
     const t = clock.getElapsedTime();
 
-    if (showCity && carBodyRef.current && carCabRef.current && carLightRef.current) {
+    if (showCity && carBodyRef.current && carCabRef.current && carHeadRef.current && carTailRef.current) {
       const minX = cx - half;
       const maxX = cx + half;
       const minY = cy - half;
@@ -262,7 +363,7 @@ export function CityAndOceanProps({
         const roadIdx = i % (blocks + 1);
         const horiz = i % 2 === 0;
         const dir = i % 4 < 2 ? 1 : -1;
-        const speed = 38 + (i % 5) * 11;
+        const speed = 40 + (i % 5) * 11;
         const prog = (((t * speed + i * 167) % span) + span) % span;
 
         let x: number;
@@ -284,28 +385,31 @@ export function CityAndOceanProps({
         carDummy.updateMatrix();
         carBodyRef.current.setMatrixAt(i, carDummy.matrix);
         carCabRef.current.setMatrixAt(i, carDummy.matrix);
-        carLightRef.current.setMatrixAt(i, carDummy.matrix);
+        carHeadRef.current.setMatrixAt(i, carDummy.matrix);
+        carTailRef.current.setMatrixAt(i, carDummy.matrix);
       }
       carBodyRef.current.count = CAR_COUNT;
       carCabRef.current.count = CAR_COUNT;
-      carLightRef.current.count = CAR_COUNT;
+      carHeadRef.current.count = CAR_COUNT;
+      carTailRef.current.count = CAR_COUNT;
       carBodyRef.current.instanceMatrix.needsUpdate = true;
       carCabRef.current.instanceMatrix.needsUpdate = true;
-      carLightRef.current.instanceMatrix.needsUpdate = true;
+      carHeadRef.current.instanceMatrix.needsUpdate = true;
+      carTailRef.current.instanceMatrix.needsUpdate = true;
     }
 
     if (boatRef.current) {
       const radiusX = sx * 0.56;
       const radiusY = sy * 0.56;
       for (let i = 0; i < BOAT_COUNT; i++) {
-        const speed = 0.032 + (i % 3) * 0.012;
+        const speed = 0.03 + (i % 3) * 0.012;
         const angle = t * speed * (i % 2 === 0 ? 1 : -1) + (i / BOAT_COUNT) * Math.PI * 2;
         const bx = sx * 0.5 + Math.cos(angle) * radiusX;
         const bz = sy * 0.5 + Math.sin(angle) * radiusY;
         const tangYaw = angle + (i % 2 === 0 ? Math.PI : 0);
         carDummy.position.set(bx, WATER_LEVEL + Math.sin(t * 2.1 + i) * 0.45, bz);
         carDummy.rotation.set(0, -tangYaw, 0);
-        carDummy.scale.setScalar(8.8);
+        carDummy.scale.setScalar(9.0);
         carDummy.updateMatrix();
         boatRef.current.setMatrixAt(i, carDummy.matrix);
       }
@@ -322,21 +426,25 @@ export function CityAndOceanProps({
     <group>
       {showCity && (
         <>
-          {/* Deep architectural granite city foundation */}
-          <mesh position={[cx, CITY_GROUND_HEIGHT - 14.1, cy]} receiveShadow>
-            <boxGeometry args={[half * 2 + roadWidth * 1.45, 28, half * 2 + roadWidth * 1.45]} />
-            <meshStandardMaterial color="#3b4754" roughness={0.88} metalness={0.08} />
+          {/* Flush brushed-stone urban ground apron (sits seamlessly over sculpted terrain plateau) */}
+          <mesh
+            position={[cx, CITY_GROUND_HEIGHT + 0.04, cy]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            receiveShadow
+          >
+            <planeGeometry args={[half * 2 + roadWidth * 1.4, half * 2 + roadWidth * 1.4]} />
+            <meshStandardMaterial color="#374151" roughness={0.88} metalness={0.05} />
           </mesh>
 
-          {/* Coastal harbor pier extending from western seawall toward the ocean */}
-          <group position={[pierX, WATER_LEVEL + 2.5, cy]}>
+          {/* Coastal wooden pier & pilings */}
+          <group position={[pierX, WATER_LEVEL + 2.4, cy]}>
             <mesh receiveShadow castShadow>
-              <boxGeometry args={[280, 3.2, 46]} />
-              <meshStandardMaterial color="#78563a" roughness={0.85} />
+              <boxGeometry args={[260, 2.6, 42]} />
+              <meshStandardMaterial color="#78563a" roughness={0.86} />
             </mesh>
-            {[-120, -40, 40, 120].map((px, idx) => (
-              <mesh key={idx} position={[px, -8, 18]}>
-                <cylinderGeometry args={[2.2, 2.2, 16, 8]} />
+            {[-110, -40, 40, 110].map((px, idx) => (
+              <mesh key={idx} position={[px, -8, 16]}>
+                <cylinderGeometry args={[2.0, 2.0, 16, 8]} />
                 <meshStandardMaterial color="#334155" roughness={0.9} />
               </mesh>
             ))}
@@ -346,7 +454,7 @@ export function CityAndOceanProps({
           {highwayPillars.map((seg, i) => (
             <group key={`hw-${i}`} position={[seg.x, seg.y, seg.z]} rotation={[0, seg.rotY, 0]}>
               <mesh rotation={[seg.tilt, 0, 0]} receiveShadow>
-                <boxGeometry args={[roadWidth * 0.72, 1.4, seg.len]} />
+                <boxGeometry args={[roadWidth * 0.72, 1.0, seg.len]} />
                 <meshStandardMaterial map={roadTex} roughness={0.78} />
               </mesh>
             </group>
@@ -361,29 +469,25 @@ export function CityAndOceanProps({
               receiveShadow
             >
               <planeGeometry args={[roadWidth, av.len]} />
-              <meshStandardMaterial map={roadTex} roughness={0.76} metalness={0.08} />
+              <meshStandardMaterial map={roadTex} roughness={0.75} metalness={0.08} />
             </mesh>
           ))}
 
-          {/* Avenue streetlights */}
+          {/* Avenue streetlights with bloom-enabled warm bulbs */}
           <instancedMesh
             ref={lampPoleRef}
             args={[lampPoleGeo, undefined, lampCount.length]}
             castShadow
           >
-            <meshStandardMaterial color="#475569" roughness={0.4} metalness={0.7} />
+            <meshStandardMaterial color="#475569" roughness={0.4} metalness={0.75} />
           </instancedMesh>
           <instancedMesh ref={lampBulbRef} args={[lampBulbGeo, undefined, lampCount.length]}>
-            <meshStandardMaterial
-              color="#fef08a"
-              emissive="#fbbf24"
-              emissiveIntensity={1.25}
-            />
+            <meshBasicMaterial color={[2.2, 1.75, 0.85]} toneMapped={false} />
           </instancedMesh>
 
           {/* Central civic botanical plaza & monument fountain */}
           <mesh position={[plazaX, CITY_GROUND_HEIGHT + 0.35, plazaZ]} receiveShadow>
-            <boxGeometry args={[cell * 0.68, 0.55, cell * 0.68]} />
+            <boxGeometry args={[cell * 0.68, 0.5, cell * 0.68]} />
             <meshStandardMaterial color="#166534" roughness={0.92} />
           </mesh>
           <mesh position={[plazaX, CITY_GROUND_HEIGHT + 1.4, plazaZ]} receiveShadow>
@@ -393,117 +497,144 @@ export function CityAndOceanProps({
           <mesh position={[plazaX, CITY_GROUND_HEIGHT + 2.4, plazaZ]}>
             <cylinderGeometry args={[23, 23, 0.6, 24]} />
             <meshPhysicalMaterial
-              color="#0ea5e9"
-              roughness={0.08}
+              color="#0284c7"
+              roughness={0.06}
               metalness={0.35}
-              clearcoat={0.9}
+              clearcoat={0.95}
             />
           </mesh>
 
-          {/* Architecturally varied glass & concrete skyscrapers */}
+          {/* Architecturally detailed skyline towers */}
           {buildings.map((b, idx) => {
             const archetype = idx % 4;
             const podiumH = Math.max(20, b.tall * 0.22);
-            const glassRough = 0.14;
-            const glassMetal = 0.78;
 
             if (archetype === 0) {
-              // Tapered Crystal Supertall with illuminated spire
-              const midH = b.tall * 1.45;
-              const topH = b.tall * 0.62;
+              // Tapered Crystal Supertall with illuminated cyan sky crown
+              const midH = b.tall * 1.48;
+              const topH = b.tall * 0.65;
               const totalH = podiumH + midH + topH;
               return (
                 <group key={idx} position={[b.bx, CITY_GROUND_HEIGHT, b.by]}>
                   <mesh position={[0, podiumH * 0.5, 0]} castShadow receiveShadow>
                     <boxGeometry args={[b.hw * 2, podiumH, b.hd * 2]} />
-                    <meshStandardMaterial color="#334155" roughness={0.55} metalness={0.3} />
+                    <meshStandardMaterial color="#334155" roughness={0.52} metalness={0.35} />
                   </mesh>
                   <mesh position={[0, podiumH + midH * 0.5, 0]} castShadow receiveShadow>
-                    <cylinderGeometry args={[b.hw * 0.62, b.hw * 0.85, midH, 8]} />
+                    <cylinderGeometry args={[b.hw * 0.60, b.hw * 0.84, midH, 8]} />
                     <meshStandardMaterial
                       map={towerTex}
+                      normalMap={towerNormal}
                       emissiveMap={towerEmissive}
                       emissive="#ffffff"
-                      emissiveIntensity={0.45}
-                      roughness={glassRough}
-                      metalness={glassMetal}
+                      emissiveIntensity={0.65}
+                      roughness={0.12}
+                      metalness={0.86}
+                      envMapIntensity={1.4}
                     />
                   </mesh>
                   <mesh position={[0, podiumH + midH + topH * 0.5, 0]} castShadow>
-                    <cylinderGeometry args={[b.hw * 0.34, b.hw * 0.58, topH, 8]} />
+                    <cylinderGeometry args={[b.hw * 0.30, b.hw * 0.56, topH, 8]} />
                     <meshStandardMaterial
                       map={towerTex}
+                      normalMap={towerNormal}
                       emissiveMap={towerEmissive}
                       emissive="#ffffff"
-                      emissiveIntensity={0.55}
-                      roughness={0.12}
-                      metalness={0.85}
+                      emissiveIntensity={0.8}
+                      roughness={0.1}
+                      metalness={0.9}
+                      envMapIntensity={1.6}
                     />
                   </mesh>
+                  {/* Luminous architectural crown ring */}
+                  <mesh position={[0, totalH + 1.2, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                    <torusGeometry args={[b.hw * 0.28, 1.4, 8, 16]} />
+                    <meshBasicMaterial color={[0.6, 1.8, 2.5]} toneMapped={false} />
+                  </mesh>
                   <mesh position={[0, totalH + 22, 0]}>
-                    <cylinderGeometry args={[0.9, 2.2, 44, 8]} />
-                    <meshStandardMaterial
-                      color="#cbd5e1"
-                      emissive="#ef4444"
-                      emissiveIntensity={0.7}
-                      metalness={0.9}
-                    />
+                    <cylinderGeometry args={[0.8, 2.0, 44, 8]} />
+                    <meshStandardMaterial color="#cbd5e1" metalness={0.9} roughness={0.2} />
+                  </mesh>
+                  <mesh position={[0, totalH + 45, 0]}>
+                    <sphereGeometry args={[2.4, 8, 6]} />
+                    <meshBasicMaterial color={[3.0, 0.3, 0.3]} toneMapped={false} />
                   </mesh>
                 </group>
               );
             }
 
             if (archetype === 1) {
-              // Twin Office Towers joined by an elevated skybridge
-              const towerH = b.tall * 1.48;
+              // Twin Office Towers joined by skybridge + structural external pilasters
+              const towerH = b.tall * 1.50;
               const offset = b.hw * 0.48;
               return (
                 <group key={idx} position={[b.bx, CITY_GROUND_HEIGHT, b.by]}>
                   <mesh position={[0, podiumH * 0.5, 0]} castShadow receiveShadow>
                     <boxGeometry args={[b.hw * 2, podiumH, b.hd * 2]} />
-                    <meshStandardMaterial color="#475569" roughness={0.62} metalness={0.22} />
+                    <meshStandardMaterial color="#475569" roughness={0.6} metalness={0.25} />
                   </mesh>
                   {[-offset, offset].map((ox, ti) => (
-                    <mesh key={ti} position={[ox, podiumH + towerH * 0.5, 0]} castShadow receiveShadow>
-                      <boxGeometry args={[b.hw * 0.72, towerH, b.hd * 1.48]} />
-                      <meshStandardMaterial
-                        map={towerTex}
-                        emissiveMap={towerEmissive}
-                        emissive="#ffffff"
-                        emissiveIntensity={0.42}
-                        roughness={glassRough}
-                        metalness={glassMetal}
-                      />
-                    </mesh>
+                    <group key={ti} position={[ox, podiumH, 0]}>
+                      <mesh position={[0, towerH * 0.5, 0]} castShadow receiveShadow>
+                        <boxGeometry args={[b.hw * 0.72, towerH, b.hd * 1.46]} />
+                        <meshStandardMaterial
+                          map={towerTex}
+                          normalMap={towerNormal}
+                          emissiveMap={towerEmissive}
+                          emissive="#ffffff"
+                          emissiveIntensity={0.6}
+                          roughness={0.14}
+                          metalness={0.82}
+                          envMapIntensity={1.4}
+                        />
+                      </mesh>
+                      {/* Exterior steel corner fins for real architectural depth */}
+                      {[-1, 1].map((sxSign) =>
+                        [-1, 1].map((szSign) => (
+                          <mesh
+                            key={`${sxSign}-${szSign}`}
+                            position={[
+                              sxSign * b.hw * 0.36,
+                              towerH * 0.5,
+                              szSign * b.hd * 0.73,
+                            ]}
+                          >
+                            <boxGeometry args={[3.5, towerH + 4, 3.5]} />
+                            <meshStandardMaterial color="#1e293b" metalness={0.8} roughness={0.3} />
+                          </mesh>
+                        )),
+                      )}
+                    </group>
                   ))}
-                  {/* Skybridge */}
                   <mesh position={[0, podiumH + towerH * 0.66, 0]} castShadow>
                     <boxGeometry args={[b.hw * 0.55, 16, b.hd * 0.68]} />
-                    <meshStandardMaterial color="#94a3b8" roughness={0.22} metalness={0.8} />
+                    <meshStandardMaterial color="#94a3b8" roughness={0.2} metalness={0.85} />
                   </mesh>
                 </group>
               );
             }
 
             if (archetype === 2) {
-              // Cylindrical Curtain-Wall Atrium Tower + rooftop helipad deck
-              const towerH = b.tall * 1.62;
+              // Cylindrical Curtain-Wall Atrium Tower + Helipad Ring
+              const towerH = b.tall * 1.65;
               const rad = Math.min(b.hw, b.hd) * 0.88;
               return (
                 <group key={idx} position={[b.bx, CITY_GROUND_HEIGHT, b.by]}>
                   <mesh position={[0, podiumH * 0.5, 0]} castShadow receiveShadow>
                     <boxGeometry args={[b.hw * 2, podiumH, b.hd * 2]} />
-                    <meshStandardMaterial color="#273647" roughness={0.5} metalness={0.35} />
+                    <meshStandardMaterial color="#273647" roughness={0.48} metalness={0.35} />
                   </mesh>
                   <mesh position={[0, podiumH + towerH * 0.5, 0]} castShadow receiveShadow>
-                    <cylinderGeometry args={[rad * 0.86, rad, towerH, 24]} />
+                    <cylinderGeometry args={[rad * 0.86, rad, towerH, 28]} />
                     <meshStandardMaterial
                       map={towerTex}
+                      normalMap={towerNormal}
                       emissiveMap={towerEmissive}
                       emissive="#ffffff"
-                      emissiveIntensity={0.48}
-                      roughness={0.12}
-                      metalness={0.82}
+                      emissiveIntensity={0.62}
+                      roughness={0.1}
+                      metalness={0.88}
+                      envMapIntensity={1.6}
                     />
                   </mesh>
                   <mesh position={[0, podiumH + towerH + 1.5, 0]}>
@@ -512,7 +643,7 @@ export function CityAndOceanProps({
                   </mesh>
                   <mesh position={[0, podiumH + towerH + 3.2, 0]} rotation={[-Math.PI / 2, 0, 0]}>
                     <ringGeometry args={[rad * 0.34, rad * 0.44, 24]} />
-                    <meshBasicMaterial color="#facc15" />
+                    <meshBasicMaterial color={[2.2, 1.8, 0.35]} toneMapped={false} />
                   </mesh>
                 </group>
               );
@@ -520,7 +651,7 @@ export function CityAndOceanProps({
 
             // Archetype 3: Stepped Terraced Limestone & Glass HQ
             const t1 = b.tall * 0.85;
-            const t2 = b.tall * 0.58;
+            const t2 = b.tall * 0.62;
             return (
               <group key={idx} position={[b.bx, CITY_GROUND_HEIGHT, b.by]}>
                 <mesh position={[0, podiumH * 0.5, 0]} castShadow receiveShadow>
@@ -531,29 +662,33 @@ export function CityAndOceanProps({
                   <boxGeometry args={[b.hw * 1.55, t1, b.hd * 1.55]} />
                   <meshStandardMaterial
                     map={towerTex}
+                    normalMap={towerNormal}
                     emissiveMap={towerEmissive}
                     emissive="#ffffff"
-                    emissiveIntensity={0.38}
+                    emissiveIntensity={0.5}
                     color="#d6d3d1"
-                    roughness={0.28}
-                    metalness={0.48}
+                    roughness={0.22}
+                    metalness={0.55}
+                    envMapIntensity={1.3}
                   />
                 </mesh>
                 <mesh position={[0, podiumH + t1 + t2 * 0.5, 0]} castShadow receiveShadow>
                   <boxGeometry args={[b.hw * 1.04, t2, b.hd * 1.04]} />
                   <meshStandardMaterial
                     map={towerTex}
+                    normalMap={towerNormal}
                     emissiveMap={towerEmissive}
                     emissive="#ffffff"
-                    emissiveIntensity={0.45}
-                    roughness={glassRough}
-                    metalness={glassMetal}
+                    emissiveIntensity={0.62}
+                    roughness={0.12}
+                    metalness={0.82}
+                    envMapIntensity={1.4}
                   />
                 </mesh>
-                {/* Rooftop crown terrace */}
-                <mesh position={[0, podiumH + t1 + t2 + 4, 0]}>
-                  <boxGeometry args={[b.hw * 0.55, 8, b.hd * 0.55]} />
-                  <meshStandardMaterial color="#334155" roughness={0.6} />
+                {/* Warm penthouse terrace band */}
+                <mesh position={[0, podiumH + t1 + t2 + 2.5, 0]}>
+                  <boxGeometry args={[b.hw * 0.92, 3.2, b.hd * 0.92]} />
+                  <meshBasicMaterial color={[2.1, 1.5, 0.7]} toneMapped={false} />
                 </mesh>
               </group>
             );
@@ -561,25 +696,44 @@ export function CityAndOceanProps({
         </>
       )}
 
-      {/* Animated street vehicles */}
+      {/* Animated street vehicles + circling helicopters */}
       {showVehicles && showCity && (
         <group>
           <instancedMesh ref={carBodyRef} args={[carBodyGeo, undefined, CAR_COUNT]} castShadow>
-            <meshPhysicalMaterial roughness={0.2} metalness={0.75} clearcoat={0.9} />
+            <meshPhysicalMaterial roughness={0.16} metalness={0.82} clearcoat={1.0} />
           </instancedMesh>
           <instancedMesh ref={carCabRef} args={[carCabinGeo, undefined, CAR_COUNT]} castShadow>
-            <meshStandardMaterial color="#0f172a" roughness={0.16} metalness={0.45} />
+            <meshStandardMaterial color="#0f172a" roughness={0.15} metalness={0.45} />
           </instancedMesh>
-          <instancedMesh ref={carLightRef} args={[carLightGeo, undefined, CAR_COUNT]}>
-            <meshBasicMaterial color="#fef08a" />
+          <instancedMesh ref={carHeadRef} args={[carHeadGeo, undefined, CAR_COUNT]}>
+            <meshBasicMaterial color={[2.6, 2.4, 1.8]} toneMapped={false} />
           </instancedMesh>
+          <instancedMesh ref={carTailRef} args={[carTailGeo, undefined, CAR_COUNT]}>
+            <meshBasicMaterial color={[2.8, 0.35, 0.25]} toneMapped={false} />
+          </instancedMesh>
+          <PatrolHelicopter
+            cx={cx}
+            cy={cy}
+            radius={half * 0.92}
+            altitude={CITY_GROUND_HEIGHT + 245}
+            phaseOffset={0.4}
+            speed={0.22}
+          />
+          <PatrolHelicopter
+            cx={cx - half * 0.25}
+            cy={cy + half * 0.2}
+            radius={half * 1.15}
+            altitude={CITY_GROUND_HEIGHT + 290}
+            phaseOffset={3.1}
+            speed={-0.16}
+          />
         </group>
       )}
 
       {/* Ocean vessels */}
       {showVehicles && (
         <instancedMesh ref={boatRef} args={[boatHullGeo, undefined, BOAT_COUNT]} castShadow>
-          <meshPhysicalMaterial color="#f8fafc" roughness={0.22} metalness={0.18} clearcoat={0.6} />
+          <meshPhysicalMaterial color="#f8fafc" roughness={0.2} metalness={0.18} clearcoat={0.7} />
         </instancedMesh>
       )}
     </group>

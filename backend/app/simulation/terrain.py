@@ -134,11 +134,12 @@ def terrain_height(
         return h
 
     cx0, cy0, half = city_zone_bounds(sx, sy)
-    dx = np.maximum(0.0, np.abs(np.asarray(wx, dtype=np.float64) - cx0) - half)
-    dy = np.maximum(0.0, np.abs(np.asarray(wy, dtype=np.float64) - cy0) - half)
+    apron = half + 105.0
+    dx = np.maximum(0.0, np.abs(np.asarray(wx, dtype=np.float64) - cx0) - apron)
+    dy = np.maximum(0.0, np.abs(np.asarray(wy, dtype=np.float64) - cy0) - apron)
     dist = np.hypot(dx, dy)
-    blend = np.clip(1.0 - dist / 180.0, 0.0, 1.0)
-    # Smoothstep plateau blending into natural hills
+    blend = np.clip(1.0 - dist / 200.0, 0.0, 1.0)
+    # Smoothstep plateau blending cleanly into natural hills and shores
     blend = blend * blend * (3.0 - 2.0 * blend)
     return h * (1.0 - blend) + CITY_GROUND_HEIGHT * blend
 
