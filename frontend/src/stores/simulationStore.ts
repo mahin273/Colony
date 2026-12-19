@@ -25,6 +25,7 @@ interface SimulationStore {
   error: string | null;
   seed: number;
   speedMultiplier: number;
+  mapSize: 3200 | 6000 | 9600;
   dimensions: 2 | 3;
   worldSize: [number, number, number];
   agents: WorldAgent[];
@@ -49,13 +50,14 @@ interface SimulationStore {
   ws: WebSocket | null;
 
   setSeed: (seed: number) => void;
+  setMapSize: (size: 3200 | 6000 | 9600) => void;
   setZSliceHeight: (z: number) => void;
   setColorMode: (mode: AgentColorMode) => void;
   setFollowAgent: (follow: boolean) => void;
   selectAgent: (agentId: number | null) => void;
   selectGroup: (groupId: number | null) => void;
   toggleLayer: (key: keyof LayerVisibility) => void;
-  initSimulation: (seed?: number) => Promise<void>;
+  initSimulation: (seed?: number, overrideMapSize?: 3200 | 6000 | 9600) => Promise<void>;
   start: () => Promise<void>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
@@ -183,8 +185,9 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   error: null,
   seed: 12345,
   speedMultiplier: 1.0,
+  mapSize: 6000,
   dimensions: 3,
-  worldSize: [1000, 1000, 300],
+  worldSize: [6000, 6000, 300],
   agents: [],
   resources: [],
   groups: [],
@@ -197,6 +200,10 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   history: [],
   metrics: DEFAULT_METRICS,
   layers: {
+    terrain: true,
+    city: true,
+    vehicles: true,
+    trueAltitude: false,
     agents: true,
     resources: true,
     heavyRings: true,
@@ -207,7 +214,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
     hazards: true,
     shadows: true,
     bounds: true,
-    grid: true,
+    grid: false,
     zSlice: false,
   },
   colorMode: "lineage",
@@ -220,6 +227,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   ws: null,
 
   setSeed: (seed) => set({ seed }),
+  setMapSize: (mapSize) => set({ mapSize }),
   setZSliceHeight: (zSliceHeight) => set({ zSliceHeight }),
   setColorMode: (colorMode) => set({ colorMode }),
   setFollowAgent: (followAgent) => set({ followAgent }),
@@ -241,13 +249,31 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
     set({ ws: null, connected: false });
   },
 
-  initSimulation: async (overrideSeed) => {
+  initSimulation: async (overrideSeed, overrideMapSize) => {
     const seed = overrideSeed ?? get().seed;
+    const mapSize = overrideMapSize ?? get().mapSize;
     get().disconnect();
     try {
-      set({ error: null, seed, selectedAgentId: null, agentDetail: null, neuralDetail: null });
+      set({ error: null, seed, mapSize, selectedAgentId: null, agentDetail: null, neuralDetail: null });
+      const scale = mapSize / 1000;
       const created = await apiPost<{ id: string; speed_multiplier: number }>("/api/simulations", {
         seed,
+        world: {
+          size: [mapSize, mapSize, 300],
+          terrain_physics: true,
+          city_enabled: true,
+          basic_nodes: Math.round(52 * Math.sqrt(scale)),
+          rare_nodes: Math.round(14 * Math.sqrt(scale)),
+          heavy_nodes: Math.round(12 * Math.sqrt(scale)),
+          perception_radius: Math.round(145 + 18 * (scale - 1)),
+        },
+        population: {
+          initial: 160,
+          max: 500,
+        },
+        social: {
+          interaction_radius: Math.round(105 + 10 * (scale - 1)),
+        },
       });
 
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";

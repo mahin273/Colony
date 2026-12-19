@@ -13,6 +13,10 @@ import { ProjectionPanels } from "./visualization/ProjectionPanels";
 import { WorldScene } from "./visualization/WorldScene";
 
 const LAYER_LABELS: { key: keyof LayerVisibility; label: string }[] = [
+  { key: "terrain", label: "World Terrain & Ocean" },
+  { key: "city", label: "City & Buildings" },
+  { key: "vehicles", label: "Traffic & Boats" },
+  { key: "trueAltitude", label: "True 3D Altitude" },
   { key: "agents", label: "Agents" },
   { key: "resources", label: "Resources" },
   { key: "heavyRings", label: "Heavy Progress Rings" },

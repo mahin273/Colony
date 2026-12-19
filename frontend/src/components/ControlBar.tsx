@@ -13,9 +13,11 @@ export function ControlBar({
   const connected = useSimulationStore((s) => s.connected);
   const error = useSimulationStore((s) => s.error);
   const seed = useSimulationStore((s) => s.seed);
+  const mapSize = useSimulationStore((s) => s.mapSize);
   const speedMultiplier = useSimulationStore((s) => s.speedMultiplier);
   const metrics = useSimulationStore((s) => s.metrics);
   const setSeed = useSimulationStore((s) => s.setSeed);
+  const setMapSize = useSimulationStore((s) => s.setMapSize);
   const initSimulation = useSimulationStore((s) => s.initSimulation);
   const start = useSimulationStore((s) => s.start);
   const pause = useSimulationStore((s) => s.pause);
@@ -76,6 +78,22 @@ export function ControlBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5 text-xs text-slate-400">
+          Map
+          <select
+            value={mapSize}
+            onChange={(e) => {
+              const nextSize = Number(e.target.value) as 3200 | 6000 | 9600;
+              setMapSize(nextSize);
+              void initSimulation(seed, nextSize);
+            }}
+            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
+          >
+            <option value={3200}>3.2km City</option>
+            <option value={6000}>6.0km Open World</option>
+            <option value={9600}>9.6km Mega Continent</option>
+          </select>
+        </label>
         <label className="flex items-center gap-1.5 text-xs text-slate-400">
           Seed
           <input

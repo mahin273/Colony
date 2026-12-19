@@ -241,6 +241,10 @@ export interface AgentNeuralDetail {
 export type AgentColorMode = "lineage" | "action" | "group";
 
 export interface LayerVisibility {
+  terrain: boolean;
+  city: boolean;
+  vehicles: boolean;
+  trueAltitude: boolean;
   agents: boolean;
   resources: boolean;
   heavyRings: boolean;
