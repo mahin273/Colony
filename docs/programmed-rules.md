@@ -45,3 +45,11 @@ Per Section 1.2 of the Technical Design Document, every programmed mechanic in `
 | `I6` | **Cost-benefit estimate for joining groups:** Score `JOIN_GROUP` from expected benefit, trust, and membership cost. | `"I6"` in `decision.instincts_enabled` |
 | `I7` | **Avoid low-trust agents/groups:** Penalize or reject interactions with low-trust peers. | `"I7"` in `decision.instincts_enabled` |
 | `I8` | **Follow pheromone trails when hungry:** Score `FOLLOW_TRAIL` by local trail strength and hunger. | `"I8"` in `decision.instincts_enabled` |
+
+## Decision, Learning & Scheduling Cadences
+
+| ID | Description | Ablation / Config Flag |
+|---|---|---|
+| `D1` | **Hybrid instinct × neural modulation:** Action logits combine `(base + eps) * exp(beta * modulation)` masked by action legality, sampled with per-agent gene temperature `tau` (argmax when `tau <= 1e-4`). | `decision.arm`, `decision.beta`, `decision.eps`, `decision.hidden_layers` |
+| `D2` | **Hybrid actor-critic RL & recurrent summary:** Optional within-lifetime weight updates using bounded `last_reward` TD updates (`rl_lr`) and exponential recurrent state trace over ticks. | `decision.hybrid_rl_enabled`, `decision.rl_lr`, `decision.recurrent_memory_enabled` |
+| `D3` | **Evaluation & maintenance cadences:** Full observation/memory refresh runs every 2 ticks (`REDUCED_OBS_INTERVAL`) on surviving agents, group derived stats and merges/alliances run every 5 ticks (`stats_interval=5`), and spatial KD-tree indices rebuild every 20 ticks (`INDEX_REBUILD_INTERVAL`) plus on births/events. | Internal simulation cadences (`engine.py`) |
