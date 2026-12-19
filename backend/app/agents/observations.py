@@ -37,6 +37,8 @@ class PerceptionCache:
     nearby_neighbor_count: np.ndarray
     pheromone_intensity: np.ndarray
     pheromone_gradient: np.ndarray
+    peer_dist_sq: np.ndarray | None = None
+    best_food: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None
 
 
 def build_observations(
@@ -87,7 +89,7 @@ def build_observations(
     # 1. Self features (7 in 3D, 6 in 2D)
     energy_ratio = np.clip(energy / pop_cfg.energy_max, 0.0, 1.0)
     age_ratio = np.clip(age / pop_cfg.max_age, 0.0, 1.0)
-    speeds = np.linalg.norm(vel, axis=1)
+    speeds = np.sqrt(np.einsum("ad,ad->a", vel, vel))
     speed_ratio = np.clip(speeds / pop_cfg.max_speed, 0.0, 1.0)
     hunger = 1.0 - energy_ratio
     reward_norm = np.tanh(last_reward / 10.0)
@@ -104,34 +106,53 @@ def build_observations(
         obs[:, col] = np.clip(pos[:, 2] / world_size[2], 0.0, 1.0)
         col += 1
 
-    # 2. Nearest 3 neighbors
+    # 2. Nearest 3 neighbors (fully vectorized)
     neighbor_stride = 6 if dims == 3 else 5
     nearby_neighbor_count = np.zeros(n_alive, dtype=np.int32)
+    peer_dist_sq: np.ndarray | None = None
     if n_alive > 1:
         n_diffs = pos[None, :, :] - pos[:, None, :]  # (A, A, D)
         n_dist_sq = np.einsum("ijd,ijd->ij", n_diffs, n_diffs)
         np.fill_diagonal(n_dist_sq, np.inf)
+        peer_dist_sq = n_dist_sq
+        within_mat = n_dist_sq <= perc_r_sq
+        nearby_neighbor_count = np.sum(within_mat, axis=1, dtype=np.int32)
 
-        for i in range(n_alive):
-            row_sq = n_dist_sq[i]
-            within = np.flatnonzero(row_sq <= perc_r_sq)
-            nearby_neighbor_count[i] = within.size
-            if within.size == 0:
-                continue
-            order = within[np.argsort(row_sq[within], kind="mergesort")][:MAX_OBSERVED_NEIGHBORS]
-            slot_i = int(alive_slots[i])
-            for k, j in enumerate(order.tolist()):
-                base = col + k * neighbor_stride
-                rel = n_diffs[i, j] / perc_r
-                obs[i, base : base + dims] = np.clip(rel, -1.0, 1.0)
-                same_grp = 1.0 if (group_ids[i] >= 0 and group_ids[i] == group_ids[j]) else 0.0
-                trust = memory.get_trust(slot_i, int(agent_ids[j]))
-                obs[i, base + dims] = same_grp
-                obs[i, base + dims + 1] = trust
-                obs[i, base + dims + 2] = energy_ratio[j]
+        masked_d2 = np.where(within_mat, n_dist_sq, np.inf)
+        k_max = min(MAX_OBSERVED_NEIGHBORS, n_alive - 1)
+        part_idx = np.argpartition(masked_d2, kth=k_max - 1, axis=1)[:, :k_max]
+        rows_idx = np.arange(n_alive)[:, None]
+        part_d2 = masked_d2[rows_idx, part_idx]
+        sub_order = np.argsort(part_d2, axis=1, kind="mergesort")
+        top_idx = part_idx[rows_idx, sub_order]  # (A, k_max)
+        top_valid = np.isfinite(part_d2[rows_idx, sub_order])  # (A, k_max)
+
+        rel_pos = np.clip(n_diffs[rows_idx, top_idx] / perc_r, -1.0, 1.0)
+        same_grp_mat = (
+            (group_ids[:, None] >= 0) & (group_ids[:, None] == group_ids[top_idx])
+        ).astype(np.float64)
+        nbr_energy_mat = energy_ratio[top_idx]
+
+        # Vectorized trust lookup against (A, 8) relationship ids
+        rels_i = memory.relationships[alive_slots]  # (A, 8, 4)
+        nbr_ids = agent_ids[top_idx]  # (A, k_max)
+        rel_match = rels_i[:, :, 0:1] == nbr_ids[:, None, :]  # (A, 8, k_max)
+        has_rel = np.any(rel_match, axis=1)
+        rel_slot_idx = np.argmax(rel_match, axis=1)
+        matched_trust = rels_i[rows_idx, rel_slot_idx, 1]
+        trust_mat = np.where(has_rel, matched_trust, 0.5)
+
+        for k in range(k_max):
+            base = col + k * neighbor_stride
+            v_mask = top_valid[:, k]
+            if np.any(v_mask):
+                obs[v_mask, base : base + dims] = rel_pos[v_mask, k]
+                obs[v_mask, base + dims] = same_grp_mat[v_mask, k]
+                obs[v_mask, base + dims + 1] = trust_mat[v_mask, k]
+                obs[v_mask, base + dims + 2] = nbr_energy_mat[v_mask, k]
     col += MAX_OBSERVED_NEIGHBORS * neighbor_stride
 
-    # 3. Resources
+    # 3. Resources (vectorized nearest & counts)
     nearest_edible_idx = np.full(n_alive, -1, dtype=np.int32)
     nearest_edible_dist = np.full(n_alive, np.inf, dtype=np.float64)
     nearest_heavy_idx = np.full(n_alive, -1, dtype=np.int32)
@@ -147,72 +168,81 @@ def build_observations(
         edible_mask = non_empty & (~is_heavy)
         heavy_mask = non_empty & is_heavy
 
-        for i in range(n_alive):
-            visible = in_view[i]
-            if not np.any(visible):
-                continue
+        vis_non_empty_mat = in_view & non_empty[None, :]
+        vis_counts = np.sum(vis_non_empty_mat, axis=1)
+        obs[:, col + dims] = np.minimum(1.0, vis_counts / 5.0)
+        obs[:, col + dims + 1] = np.any(in_view & heavy_mask[None, :], axis=1).astype(np.float64)
 
-            slot_i = int(alive_slots[i])
-            vis_non_empty = np.flatnonzero(visible & non_empty)
-            local_density = min(1.0, vis_non_empty.size / 5.0)
-            heavy_in_view = 1.0 if np.any(visible & heavy_mask) else 0.0
+        any_d2 = np.where(vis_non_empty_mat, r_dist_sq, np.inf)
+        any_idx = np.argmin(any_d2, axis=1)
+        has_any = vis_counts > 0
+        if np.any(has_any):
+            a_rows = np.flatnonzero(has_any)
+            obs[a_rows, col : col + dims] = np.clip(
+                r_diffs[a_rows, any_idx[a_rows]] / perc_r, -1.0, 1.0
+            )
 
-            # Clear food memory if agent arrived near a remembered empty resource.
+        edible_mat = in_view & edible_mask[None, :]
+        edible_d2 = np.where(edible_mat, r_dist_sq, np.inf)
+        edible_best = np.argmin(edible_d2, axis=1)
+        edible_best_d2 = edible_d2[np.arange(n_alive), edible_best]
+        has_edible = np.isfinite(edible_best_d2)
+        if np.any(has_edible):
+            e_rows = np.flatnonzero(has_edible)
+            e_nodes = edible_best[e_rows]
+            nearest_edible_idx[e_rows] = e_nodes
+            nearest_edible_dist[e_rows] = np.sqrt(edible_best_d2[e_rows])
             if update_memory:
-                vis_empty = np.flatnonzero(visible & (~non_empty))
-                for ridx in vis_empty.tolist():
-                    if r_dist_sq[i, ridx] <= (world_cfg.harvest_radius * 1.5) ** 2:
-                        memory.clear_food_near(
-                            slot_i, resources.positions[ridx], world_cfg.harvest_radius * 1.5
-                        )
+                memory.record_food_batch(
+                    alive_slots[e_rows],
+                    resources.positions[e_nodes],
+                    resources.quantity[e_nodes],
+                    tick,
+                    match_radius=world_cfg.harvest_radius * 1.5,
+                )
 
-            vis_edible = np.flatnonzero(visible & edible_mask)
-            if vis_edible.size > 0:
-                best_e = int(vis_edible[np.argmin(r_dist_sq[i, vis_edible])])
-                nearest_edible_idx[i] = best_e
-                nearest_edible_dist[i] = float(np.sqrt(r_dist_sq[i, best_e]))
-                if update_memory:
-                    memory.record_food(
-                        slot_i,
-                        resources.positions[best_e],
-                        float(resources.quantity[best_e]),
-                        tick,
-                        match_radius=world_cfg.harvest_radius * 1.5,
+        heavy_mat = in_view & heavy_mask[None, :]
+        heavy_d2 = np.where(heavy_mat, r_dist_sq, np.inf)
+        heavy_best = np.argmin(heavy_d2, axis=1)
+        heavy_best_d2 = heavy_d2[np.arange(n_alive), heavy_best]
+        has_heavy = np.isfinite(heavy_best_d2)
+        if np.any(has_heavy):
+            h_rows = np.flatnonzero(has_heavy)
+            nearest_heavy_idx[h_rows] = heavy_best[h_rows]
+            nearest_heavy_dist[h_rows] = np.sqrt(heavy_best_d2[h_rows])
+
+        if update_memory:
+            empty_close = in_view & (~non_empty[None, :]) & (r_dist_sq <= (world_cfg.harvest_radius * 1.5) ** 2)
+            if np.any(empty_close):
+                ec_rows, ec_nodes = np.nonzero(empty_close)
+                for r_i, n_i in zip(ec_rows.tolist(), ec_nodes.tolist()):
+                    memory.clear_food_near(
+                        int(alive_slots[r_i]),
+                        resources.positions[n_i],
+                        world_cfg.harvest_radius * 1.5,
                     )
-
-            vis_heavy = np.flatnonzero(visible & heavy_mask)
-            if vis_heavy.size > 0:
-                best_h = int(vis_heavy[np.argmin(r_dist_sq[i, vis_heavy])])
-                nearest_heavy_idx[i] = best_h
-                nearest_heavy_dist[i] = float(np.sqrt(r_dist_sq[i, best_h]))
-
-            if vis_non_empty.size > 0:
-                nearest_any = int(vis_non_empty[np.argmin(r_dist_sq[i, vis_non_empty])])
-                obs[i, col : col + dims] = np.clip(r_diffs[i, nearest_any] / perc_r, -1.0, 1.0)
-            obs[i, col + dims] = local_density
-            obs[i, col + dims + 1] = heavy_in_view
     col += dims + 2
 
     # 4. Group features (3): in_group, group size (normalized), pool ratio
     in_group = (group_ids >= 0).astype(np.float64)
     obs[:, col] = in_group
     if group_manager is not None and group_manager.groups:
-        for i in range(n_alive):
+        g_sizes = {gid: min(1.0, len(g.member_slots) / 20.0) for gid, g in group_manager.groups.items()}
+        g_pools = {gid: min(1.0, g.shared_pool / 500.0) for gid, g in group_manager.groups.items()}
+        for i in np.flatnonzero(group_ids >= 0).tolist():
             gid = int(group_ids[i])
-            if gid >= 0:
-                grp = group_manager.groups.get(gid)
-                if grp is not None:
-                    obs[i, col + 1] = min(1.0, len(grp.member_slots) / 20.0)
-                    obs[i, col + 2] = min(1.0, grp.shared_pool / 500.0)
+            if gid in g_sizes:
+                obs[i, col + 1] = g_sizes[gid]
+                obs[i, col + 2] = g_pools[gid]
     col += 3
 
-    # 5. Food memory (4 in 3D, 3 in 2D)
-    for i in range(n_alive):
-        mem = memory.best_food(int(alive_slots[i]), tick)
-        if mem is not None:
-            mem_pos, _, freshness = mem
-            obs[i, col : col + dims] = np.clip((mem_pos - pos[i]) / perc_r, -1.0, 1.0)
-            obs[i, col + dims] = freshness
+    # 5. Food memory (4 in 3D, 3 in 2D) - vectorized
+    best_food_tuple = memory.best_food_batch(alive_slots, tick)
+    has_mem, mem_pos, _, mem_fresh = best_food_tuple
+    if np.any(has_mem):
+        m_rows = np.flatnonzero(has_mem)
+        obs[m_rows, col : col + dims] = np.clip((mem_pos[m_rows] - pos[m_rows]) / perc_r, -1.0, 1.0)
+        obs[m_rows, col + dims] = mem_fresh[m_rows]
     col += dims + 1
 
     # 6. Pheromone intensity at own cell (1)
@@ -247,5 +277,7 @@ def build_observations(
         nearby_neighbor_count=nearby_neighbor_count,
         pheromone_intensity=pher_vals,
         pheromone_gradient=pher_grad,
+        peer_dist_sq=peer_dist_sq,
+        best_food=best_food_tuple,
     )
     return obs, cache

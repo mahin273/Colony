@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 FOOD_SLOTS = 4
@@ -57,16 +59,22 @@ class AgentMemory:
     ) -> None:
         d = self.dimensions
         entries = self.food[slot]
+        px = float(position[0])
+        py = float(position[1])
+        pz = float(position[2]) if d == 3 else 0.0
 
         # Update matching nearby memory slot if one exists.
         best_match = -1
-        best_dist = match_radius
+        best_dist_sq = match_radius * match_radius
         for i in range(FOOD_SLOTS):
             if entries[i, d + 1] < 0.0:
                 continue
-            dist = float(np.linalg.norm(entries[i, :d] - position))
-            if dist <= best_dist:
-                best_dist = dist
+            dx = float(entries[i, 0]) - px
+            dy = float(entries[i, 1]) - py
+            dz = (float(entries[i, 2]) - pz) if d == 3 else 0.0
+            d_sq = dx * dx + dy * dy + dz * dz
+            if d_sq <= best_dist_sq:
+                best_dist_sq = d_sq
                 best_match = i
 
         if best_match >= 0:
@@ -79,12 +87,12 @@ class AgentMemory:
         target_idx = -1
         lowest_score = float("inf")
         for i in range(FOOD_SLOTS):
-            seen_tick = entries[i, d + 1]
+            seen_tick = float(entries[i, d + 1])
             if seen_tick < 0.0:
                 target_idx = i
                 break
             age = max(0.0, float(tick) - seen_tick)
-            score = entries[i, d] * float(np.exp(-self.food_decay * age))
+            score = float(entries[i, d]) * math.exp(-self.food_decay * age)
             if score < lowest_score:
                 lowest_score = score
                 target_idx = i
@@ -93,13 +101,54 @@ class AgentMemory:
         entries[target_idx, d] = est_quantity
         entries[target_idx, d + 1] = float(tick)
 
+    def record_food_batch(
+        self,
+        slots: np.ndarray,
+        positions: np.ndarray,
+        est_quantities: np.ndarray,
+        tick: int,
+        match_radius: float = 20.0,
+    ) -> None:
+        """Vectorized batch equivalent of `record_food` for unique agent slots."""
+        if slots.size == 0:
+            return
+        d = self.dimensions
+        m = self.food[slots]  # (K, FOOD_SLOTS, D+2)
+        occupied = m[:, :, d + 1] >= 0.0
+        diffs = m[:, :, :d] - positions[:, None, :]
+        dist_sq = np.einsum("ksd,ksd->ks", diffs, diffs)
+        r_sq = match_radius * match_radius
+        matched_mask = occupied & (dist_sq <= r_sq)
+        has_match = np.any(matched_mask, axis=1)
+
+        match_d2 = np.where(matched_mask, dist_sq, np.inf)
+        best_match = np.argmin(match_d2, axis=1)
+
+        ages = np.maximum(0.0, float(tick) - m[:, :, d + 1])
+        scores = np.where(occupied, m[:, :, d] * np.exp(-self.food_decay * ages), -1.0)
+        fallback_idx = np.argmin(scores, axis=1)
+
+        target_idx = np.where(has_match, best_match, fallback_idx)
+        rows = np.arange(slots.size)
+        m[rows, target_idx, :d] = positions
+        m[rows, target_idx, d] = est_quantities
+        m[rows, target_idx, d + 1] = float(tick)
+        self.food[slots] = m
+
     def clear_food_near(self, slot: int, position: np.ndarray, radius: float) -> None:
         d = self.dimensions
         entries = self.food[slot]
+        r_sq = radius * radius
+        px = float(position[0])
+        py = float(position[1])
+        pz = float(position[2]) if d == 3 else 0.0
         for i in range(FOOD_SLOTS):
             if entries[i, d + 1] < 0.0:
                 continue
-            if float(np.linalg.norm(entries[i, :d] - position)) <= radius:
+            dx = float(entries[i, 0]) - px
+            dy = float(entries[i, 1]) - py
+            dz = (float(entries[i, 2]) - pz) if d == 3 else 0.0
+            if (dx * dx + dy * dy + dz * dz) <= r_sq:
                 entries[i].fill(0.0)
                 entries[i, d + 1] = -1.0
 
@@ -142,6 +191,35 @@ class AgentMemory:
             best_freshness,
         )
 
+    def best_food_batch(
+        self, slots: np.ndarray, tick: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Vectorized lookup returning `(has_mem, positions, est_qty, freshness)` for `slots`."""
+        n = slots.size
+        d = self.dimensions
+        if n == 0:
+            return (
+                np.empty(0, dtype=bool),
+                np.empty((0, d), dtype=np.float64),
+                np.empty(0, dtype=np.float64),
+                np.empty(0, dtype=np.float64),
+            )
+        sub = self.food[slots]  # (A, FOOD_SLOTS, d+2)
+        seen = sub[:, :, d + 1]
+        qty = sub[:, :, d]
+        valid = (seen >= 0.0) & (qty > 1e-6)
+        ages = np.maximum(0.0, float(tick) - seen)
+        freshness = np.where(valid, np.exp(-self.food_decay * ages), 0.0)
+        scores = np.where(valid, qty * freshness, -1.0)
+        best_slot = np.argmax(scores, axis=1)
+        rows = np.arange(n)
+        best_scores = scores[rows, best_slot]
+        has_mem = best_scores > 0.0
+        best_pos = sub[rows, best_slot, :d]
+        best_qty = qty[rows, best_slot]
+        best_fresh = freshness[rows, best_slot]
+        return has_mem, best_pos, best_qty, best_fresh
+
     def get_trust(self, slot: int, other_id: int) -> float:
         entries = self.relationships[slot]
         for i in range(REL_SLOTS):
@@ -183,6 +261,16 @@ class AgentMemory:
         self.action_history[slot, ptr, 1] = float(reward)
         self.history_ptr[slot] = (ptr + 1) % HISTORY_SLOTS
 
+    def record_action_batch(
+        self, slots: np.ndarray, actions: np.ndarray, rewards: np.ndarray
+    ) -> None:
+        if slots.size == 0:
+            return
+        ptrs = self.history_ptr[slots] % HISTORY_SLOTS
+        self.action_history[slots, ptrs, 0] = actions
+        self.action_history[slots, ptrs, 1] = rewards
+        self.history_ptr[slots] = (ptrs + 1) % HISTORY_SLOTS
+
     def record_danger(
         self, slot: int, position: np.ndarray, severity: float, tick: int
     ) -> None:
@@ -202,15 +290,15 @@ class AgentMemory:
         entries[target, d + 1] = float(tick)
 
     def decay_danger(self, alive_mask: np.ndarray, tick: int, max_age: int = 80) -> None:
-        if not np.any(alive_mask):
-            return
         d = self.dimensions
-        for slot in np.flatnonzero(alive_mask).tolist():
-            for i in range(DANGER_SLOTS):
-                seen = self.danger[slot, i, d + 1]
-                if seen >= 0.0 and (tick - seen) > max_age:
-                    self.danger[slot, i].fill(0.0)
-                    self.danger[slot, i, d + 1] = -1.0
+        seen = self.danger[alive_mask, :, d + 1]
+        expired = (seen >= 0.0) & ((tick - seen) > max_age)
+        if not np.any(expired):
+            return
+        sub = self.danger[alive_mask]
+        sub[expired] = 0.0
+        sub[expired, d + 1] = -1.0
+        self.danger[alive_mask] = sub
 
     def nearest_danger(
         self, slot: int, position: np.ndarray, tick: int, max_age: int = 60

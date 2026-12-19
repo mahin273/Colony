@@ -24,11 +24,19 @@ class TerritoryInfluenceMap:
         self.group_grids: dict[int, np.ndarray] = {}
 
     def _cell_of(self, pos: np.ndarray) -> tuple[int, ...]:
-        coords = np.floor(pos / self.cell_size).astype(np.int64)
-        return tuple(
-            int(np.clip(coords[d], 0, self.shape[d] - 1))
-            for d in range(self.dimensions)
-        )
+        inv = 1.0 / self.cell_size
+        cx = int(float(pos[0]) * inv)
+        sx = self.shape[0] - 1
+        cx = 0 if cx < 0 else (sx if cx > sx else cx)
+        cy = int(float(pos[1]) * inv)
+        sy = self.shape[1] - 1
+        cy = 0 if cy < 0 else (sy if cy > sy else cy)
+        if self.dimensions == 3:
+            cz = int(float(pos[2]) * inv)
+            sz = self.shape[2] - 1
+            cz = 0 if cz < 0 else (sz if cz > sz else cz)
+            return (cx, cy, cz)
+        return (cx, cy)
 
     def _ensure_grid(self, group_id: int) -> np.ndarray:
         grid = self.group_grids.get(group_id)

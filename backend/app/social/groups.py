@@ -474,28 +474,26 @@ class GroupManager:
         tick: int,
     ) -> None:
         """Group members within comm_range share their freshest food memory."""
+        comm_r_sq = comm_range * comm_range
         for grp in self.groups.values():
             if len(grp.member_slots) < 2:
                 continue
-            best_entries: list[tuple[int, np.ndarray, float, float]] = []
-            for s in grp.member_slots:
-                mem = memory.best_food(s, tick)
-                if mem is not None:
-                    best_entries.append((s, mem[0], mem[1], mem[2]))
-            if not best_entries:
+            slots_arr = np.asarray(grp.member_slots, dtype=np.int32)
+            has_mem, mem_pos, mem_qty, mem_fresh = memory.best_food_batch(slots_arr, tick)
+            if not np.any(has_mem):
                 continue
-            for donor_slot, pos, est_qty, freshness in best_entries:
-                for rec_slot in grp.member_slots:
-                    if rec_slot == donor_slot:
-                        continue
-                    dist = float(
-                        np.linalg.norm(
-                            agents.position[rec_slot] - agents.position[donor_slot]
-                        )
-                    )
-                    if dist <= comm_range:
+            pos_mat = agents.position[slots_arr]
+            for d_i in np.flatnonzero(has_mem).tolist():
+                donor_pos = pos_mat[d_i]
+                diffs = pos_mat - donor_pos
+                dists_sq = np.einsum("md,md->m", diffs, diffs)
+                for r_i in np.flatnonzero((dists_sq <= comm_r_sq)).tolist():
+                    if r_i != d_i:
                         memory.record_food(
-                            rec_slot, pos, est_qty * freshness, tick
+                            int(slots_arr[r_i]),
+                            mem_pos[d_i],
+                            float(mem_qty[d_i] * mem_fresh[d_i]),
+                            tick,
                         )
 
     def update_derived_stats(
@@ -503,6 +501,7 @@ class GroupManager:
         agents: AgentState,
         memory: AgentMemory,
         org_structure: str | None = None,
+        full_stats: bool = True,
     ) -> None:
         for grp in self.groups.values():
             if not grp.member_slots:
@@ -512,6 +511,8 @@ class GroupManager:
             positions = agents.position[grp.member_slots]
             centroid = np.mean(positions, axis=0)
             grp.centroid = centroid
+            if not full_stats:
+                continue
             spread = float(np.mean(np.linalg.norm(positions - centroid, axis=1)))
             grp.cohesion = float(np.exp(-spread / 150.0))
             internal_trust = group_internal_trust(memory, agents, grp.member_slots)

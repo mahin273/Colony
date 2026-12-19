@@ -51,13 +51,24 @@ def mean_trust_with_group(
     if not member_slots:
         return NEUTRAL_TRUST
     cand_id = int(agents.id[candidate_slot])
-    scores: list[float] = []
-    for m_slot in member_slots:
-        m_id = int(agents.id[m_slot])
-        t_from_member = memory.get_trust(m_slot, cand_id)
-        t_from_cand = memory.get_trust(candidate_slot, m_id)
-        scores.append(0.5 * (t_from_member + t_from_cand))
-    return float(np.mean(scores))
+    c_rels = memory.relationships[candidate_slot]
+    c_valid = np.flatnonzero(c_rels[:, 0] >= 0.0)
+    cand_map = {int(c_rels[k, 0]): float(c_rels[k, 1]) for k in c_valid} if c_valid.size else {}
+
+    m_arr = np.asarray(member_slots, dtype=np.int32)
+    m_rels = memory.relationships[m_arr]  # (M, REL_SLOTS, 4)
+    m_match = m_rels[:, :, 0] == cand_id
+    has_m = np.any(m_match, axis=1)
+    m_trusts = np.where(
+        has_m,
+        m_rels[np.arange(m_arr.size), np.argmax(m_match, axis=1), 1],
+        NEUTRAL_TRUST,
+    )
+    if cand_map:
+        m_ids = agents.id[m_arr]
+        c_trusts = np.array([cand_map.get(int(mid), NEUTRAL_TRUST) for mid in m_ids], dtype=np.float64)
+        return float(0.5 * (np.mean(m_trusts) + np.mean(c_trusts)))
+    return float(0.5 * (np.mean(m_trusts) + NEUTRAL_TRUST))
 
 
 def group_internal_trust(

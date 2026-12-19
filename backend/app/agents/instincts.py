@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -38,16 +39,15 @@ def compute_path_cost(
     target: np.ndarray,
     world_cfg: WorldConfig,
 ) -> float:
-    delta = target - pos
+    dx = float(target[0] - pos[0])
+    dy = float(target[1] - pos[1])
     if world_cfg.dimensions == 3:
-        horiz = float(np.hypot(delta[0], delta[1]))
-        dz = float(delta[2])
-        return (
-            horiz
-            + world_cfg.climb_cost * max(0.0, dz)
-            + world_cfg.descent_cost * max(0.0, -dz)
-        )
-    return float(np.linalg.norm(delta))
+        horiz = math.hypot(dx, dy)
+        dz = float(target[2] - pos[2])
+        if dz >= 0.0:
+            return horiz + world_cfg.climb_cost * dz
+        return horiz + world_cfg.descent_cost * (-dz)
+    return math.hypot(dx, dy)
 
 
 def energy_on_arrival(
@@ -120,170 +120,210 @@ def evaluate_instincts(
     legality[:, int(ActionType.REST)] = True
 
     alive_pos = agents.position[alive_slots]
-    if n_alive > 1:
-        p_diffs = alive_pos[None, :, :] - alive_pos[:, None, :]
-        peer_dist_sq = np.einsum("ijd,ijd->ij", p_diffs, p_diffs)
-        np.fill_diagonal(peer_dist_sq, np.inf)
-    else:
-        peer_dist_sq = np.empty((1, 1), dtype=np.float64)
     inter_r_sq = s_cfg.interaction_radius * s_cfg.interaction_radius
-
-    reserve = decision_cfg.energy_reserve
-    for row in range(n_alive):
-        slot = int(alive_slots[row])
-        pos = agents.position[slot]
-        energy = float(agents.energy[slot])
-        hunger = float(np.clip(1.0 - energy / pop_cfg.energy_max, 0.0, 1.0))
-        curiosity = float(np.clip(ticks_since_food[slot] / 40.0, 0.1, 1.0))
-        explore_bias = float(agents.genes_behavior[slot, 1])
-        group_pref = float(agents.genes_behavior[slot, 2])
-        share_bias = float(agents.genes_behavior[slot, 5])
-        gid = int(agents.group_id[slot])
-        grp = group_manager.groups.get(gid) if (group_manager and gid >= 0) else None
-
-        # SEEK_FOOD target: visible edible resource first (I1), then memory (I2)
-        target_pos: np.ndarray | None = None
-        expected_gain = 0.0
-        edible_idx = int(cache.nearest_edible_idx[row])
-        if edible_idx >= 0:
-            target_pos = resources.positions[edible_idx]
-            expected_gain = min(
-                float(resources.quantity[edible_idx]),
-                pop_cfg.energy_max - energy,
-            )
-        elif i2:
-            mem = memory.best_food(slot, tick)
-            if mem is not None:
-                mem_pos, est_qty, freshness = mem
-                target_pos = mem_pos
-                expected_gain = min(est_qty * freshness, pop_cfg.energy_max - energy)
-
-        food_reachable = False
-        if target_pos is not None:
-            arr_e, travel_cost = energy_on_arrival(
-                pos, target_pos, energy, world_cfg, pop_cfg
-            )
-            reachable = (arr_e > reserve) if i3 else True
-            if reachable:
-                food_reachable = True
-                legality[row, int(ActionType.SEEK_FOOD)] = True
-                food_targets[row] = target_pos
-                has_food_target[row] = True
-                if i1:
-                    net_gain = max(0.0, expected_gain - travel_cost)
-                    base_scores[row, int(ActionType.SEEK_FOOD)] = (
-                        (0.5 + hunger) * (net_gain / pop_cfg.energy_max) * 4.0
-                    )
-                    if cache.nearest_edible_dist[row] <= world_cfg.harvest_radius:
-                        base_scores[row, int(ActionType.SEEK_FOOD)] += 1.0
-
-        # SEEK_HEAVY
-        heavy_idx = int(cache.nearest_heavy_idx[row])
-        if heavy_idx >= 0:
-            h_pos = resources.positions[heavy_idx]
-            arr_e, travel_cost = energy_on_arrival(pos, h_pos, energy, world_cfg, pop_cfg)
-            reachable = (arr_e > reserve) if i3 else True
-            group_enough = grp is not None and len(grp.member_slots) >= world_cfg.heavy_k_req
-            allies_plausible = (
-                cache.nearby_neighbor_count[row] >= (world_cfg.heavy_k_req - 1)
-                or group_enough
-            )
-            if reachable:
-                legality[row, int(ActionType.SEEK_HEAVY)] = True
-                heavy_targets[row] = h_pos
-                has_heavy_target[row] = True
-                if allies_plausible:
-                    expected_share = float(resources.quantity[heavy_idx]) / max(
-                        1, world_cfg.heavy_k_req
-                    )
-                    net_h = max(0.0, expected_share - travel_cost)
-                    base_scores[row, int(ActionType.SEEK_HEAVY)] = (
-                        (0.5 + hunger) * (net_h / pop_cfg.energy_max) * 3.0
-                    )
-
-        # EXPLORE
-        base_scores[row, int(ActionType.EXPLORE)] = (
-            curiosity * (1.0 - 0.5 * hunger) * (0.5 + max(0.0, explore_bias))
-        )
-
-        # FLEE (I4)
-        danger = memory.nearest_danger(slot, pos, tick)
-        if i4 and danger is not None:
-            d_pos, severity = danger
-            away = pos - d_pos
-            dist = float(np.linalg.norm(away))
-            if dist < world_cfg.perception_radius * 1.5:
-                legality[row, int(ActionType.FLEE)] = True
-                safety = float(np.clip(1.0 - dist / (world_cfg.perception_radius * 1.5), 0.1, 1.0))
-                base_scores[row, int(ActionType.FLEE)] = safety * (3.5 + severity * 4.0)
-                if dist > 1e-9:
-                    flee_vectors[row] = away / dist
-                else:
-                    flee_vectors[row, 0] = 1.0
-                has_flee_vector[row] = True
-
-        # REST (I5)
-        if i5:
-            low_energy = energy < (pop_cfg.energy_max * 0.25)
-            if low_energy and not food_reachable:
-                base_scores[row, int(ActionType.REST)] = 1.5 + hunger * 2.0
-            else:
-                base_scores[row, int(ActionType.REST)] = 0.05 * (1.0 - hunger)
+    if n_alive > 1:
+        if cache.peer_dist_sq is not None:
+            peer_dist_sq = cache.peer_dist_sq
         else:
-            base_scores[row, int(ActionType.REST)] = 0.05
+            p_diffs = alive_pos[None, :, :] - alive_pos[:, None, :]
+            peer_dist_sq = np.einsum("ijd,ijd->ij", p_diffs, p_diffs)
+            np.fill_diagonal(peer_dist_sq, np.inf)
+        has_peer_arr = np.any(peer_dist_sq <= inter_r_sq, axis=1)
+    else:
+        has_peer_arr = np.zeros(n_alive, dtype=bool)
 
-        # JOIN_GROUP (I6 / I7)
-        if s_cfg.group_formation and gid < 0 and n_alive > 1:
-            has_peer_in_range = bool(np.any(peer_dist_sq[row] <= inter_r_sq))
-            if has_peer_in_range:
-                legality[row, int(ActionType.JOIN_GROUP)] = True
-                if i6:
-                    best_trust = 0.5
-                    if group_manager is not None and group_manager.groups:
-                        for g in group_manager.groups.values():
-                            if not g.member_slots:
-                                continue
-                            if float(np.linalg.norm(g.centroid[:dims] - pos)) <= s_cfg.interaction_radius:
-                                t = mean_trust_with_group(memory, agents, slot, g.member_slots)
-                                if t > best_trust:
-                                    best_trust = t
-                    trust_term = (best_trust - 0.5) if i7 else 0.0
-                    expected_benefit = 0.35 + (0.25 if cache.nearest_heavy_idx[row] >= 0 else 0.0)
-                    expected_cost = s_cfg.membership_cost * 5.0 + s_cfg.pool_tax
-                    raw_join = expected_benefit + trust_term - expected_cost
-                    base_scores[row, int(ActionType.JOIN_GROUP)] = max(0.0, raw_join) * (
-                        0.5 + max(0.0, group_pref)
-                    )
+    if cache.best_food is not None:
+        has_mem_arr, mem_pos_arr, mem_qty_arr, mem_fresh_arr = cache.best_food
+    else:
+        has_mem_arr, mem_pos_arr, mem_qty_arr, mem_fresh_arr = memory.best_food_batch(
+            alive_slots, tick
+        )
+    has_any_danger = np.any(memory.danger[alive_slots, :, dims + 1] >= 0.0, axis=1)
+    res_pos_all = resources.positions
+    res_qty_all = resources.quantity
+    energy_max = pop_cfg.energy_max
+    harvest_radius = world_cfg.harvest_radius
+    perc_r_15 = world_cfg.perception_radius * 1.5
+    reserve = decision_cfg.energy_reserve
 
-        # LEAVE_GROUP & SHARE
-        if gid >= 0 and grp is not None:
-            legality[row, int(ActionType.LEAVE_GROUP)] = True
-            cheater_loss = 0.0
-            if i7:
-                low_emas = [
-                    1 for m in grp.member_slots if agents.contribution_ema[m] < s_cfg.theta_expel
-                ]
-                cheater_loss = 0.4 * (len(low_emas) / max(1, len(grp.member_slots)))
-            benefit_est = min(0.6, grp.shared_pool / 200.0) + 0.15
-            base_scores[row, int(ActionType.LEAVE_GROUP)] = max(
-                0.0, s_cfg.membership_cost * 5.0 + cheater_loss - benefit_est
-            )
+    # Vectorized drives & SEEK_FOOD / SEEK_HEAVY / EXPLORE / REST / FOLLOW_TRAIL
+    energies = agents.energy[alive_slots]
+    hungers = np.clip(1.0 - energies / energy_max, 0.0, 1.0)
+    curiosities = np.clip(ticks_since_food[alive_slots].astype(np.float64) / 40.0, 0.1, 1.0)
+    explore_biases = np.maximum(0.0, agents.genes_behavior[alive_slots, 1])
+    group_prefs = np.maximum(0.0, agents.genes_behavior[alive_slots, 2])
+    share_biases = np.maximum(0.05, agents.genes_behavior[alive_slots, 5])
+    gids = agents.group_id[alive_slots]
 
-            if energy > (reserve + s_cfg.share_amount):
-                legality[row, int(ActionType.SHARE)] = True
-                pool_need = max(0.0, 1.0 - grp.shared_pool / 120.0)
-                base_scores[row, int(ActionType.SHARE)] = (
-                    max(0.05, share_bias) * pool_need * (1.0 - hunger)
+    # EXPLORE & REST base scores (vectorized)
+    base_scores[:, int(ActionType.EXPLORE)] = (
+        curiosities * (1.0 - 0.5 * hungers) * (0.5 + explore_biases)
+    )
+    if i5:
+        base_scores[:, int(ActionType.REST)] = 0.05 * (1.0 - hungers)
+    else:
+        base_scores[:, int(ActionType.REST)] = 0.05
+
+    # SEEK_FOOD vectorized target resolution + lookahead
+    vis_edible = cache.nearest_edible_idx >= 0
+    mem_fallback = (~vis_edible) & i2 & has_mem_arr
+    has_cand_food = vis_edible | mem_fallback
+    if np.any(has_cand_food):
+        f_rows = np.flatnonzero(has_cand_food)
+        f_vis = vis_edible[f_rows]
+        cand_pos = np.where(
+            f_vis[:, None],
+            res_pos_all[np.maximum(0, cache.nearest_edible_idx[f_rows])],
+            mem_pos_arr[f_rows],
+        )
+        cand_gain = np.where(
+            f_vis,
+            np.minimum(res_qty_all[np.maximum(0, cache.nearest_edible_idx[f_rows])], energy_max - energies[f_rows]),
+            np.minimum(mem_qty_arr[f_rows] * mem_fresh_arr[f_rows], energy_max - energies[f_rows]),
+        )
+        deltas = cand_pos - alive_pos[f_rows]
+        if dims == 3:
+            horiz = np.hypot(deltas[:, 0], deltas[:, 1])
+            dz = deltas[:, 2]
+            p_costs = horiz + np.where(dz >= 0.0, world_cfg.climb_cost * dz, world_cfg.descent_cost * (-dz))
+        else:
+            p_costs = np.hypot(deltas[:, 0], deltas[:, 1])
+        t_costs = pop_cfg.move_cost_per_unit * p_costs + pop_cfg.base_metabolism * (p_costs / pop_cfg.max_speed)
+        reachable = ((energies[f_rows] - t_costs) > reserve) if i3 else np.ones(f_rows.size, dtype=bool)
+        if np.any(reachable):
+            r_sub = f_rows[reachable]
+            legality[r_sub, int(ActionType.SEEK_FOOD)] = True
+            food_targets[r_sub] = cand_pos[reachable]
+            has_food_target[r_sub] = True
+            if i1:
+                net_g = np.maximum(0.0, cand_gain[reachable] - t_costs[reachable])
+                scores_f = (0.5 + hungers[r_sub]) * (net_g / energy_max) * 4.0
+                in_hr = cache.nearest_edible_dist[r_sub] <= harvest_radius
+                base_scores[r_sub, int(ActionType.SEEK_FOOD)] = scores_f + np.where(in_hr, 1.0, 0.0)
+
+    if i5:
+        low_no_food = (energies < (energy_max * 0.25)) & (~has_food_target)
+        if np.any(low_no_food):
+            base_scores[low_no_food, int(ActionType.REST)] = 1.5 + hungers[low_no_food] * 2.0
+
+    # FOLLOW_TRAIL (vectorized)
+    grads = cache.pheromone_gradient
+    grad_norms = np.sqrt(np.einsum("ad,ad->a", grads, grads))
+    has_trail = (grad_norms > 1e-6) | (cache.pheromone_intensity > 1e-4)
+    if np.any(has_trail):
+        legality[has_trail, int(ActionType.FOLLOW_TRAIL)] = True
+        if i8:
+            t_str = np.minimum(1.0, cache.pheromone_intensity[has_trail] + grad_norms[has_trail])
+            base_scores[has_trail, int(ActionType.FOLLOW_TRAIL)] = t_str * (0.3 + hungers[has_trail])
+
+    # Sparse per-agent cases: SEEK_HEAVY, FLEE, JOIN_GROUP, LEAVE_GROUP, SHARE
+    heavy_rows = np.flatnonzero(cache.nearest_heavy_idx >= 0)
+    for row in heavy_rows.tolist():
+        slot = int(alive_slots[row])
+        pos = alive_pos[row]
+        energy = float(energies[row])
+        hunger = float(hungers[row])
+        gid = int(gids[row])
+        grp = group_manager.groups.get(gid) if (group_manager and gid >= 0) else None
+        h_idx = int(cache.nearest_heavy_idx[row])
+        h_pos = res_pos_all[h_idx]
+        arr_e, travel_cost = energy_on_arrival(pos, h_pos, energy, world_cfg, pop_cfg)
+        reachable = (arr_e > reserve) if i3 else True
+        group_enough = grp is not None and len(grp.member_slots) >= world_cfg.heavy_k_req
+        allies_plausible = (
+            cache.nearby_neighbor_count[row] >= (world_cfg.heavy_k_req - 1)
+            or group_enough
+        )
+        if reachable:
+            legality[row, int(ActionType.SEEK_HEAVY)] = True
+            heavy_targets[row] = h_pos
+            has_heavy_target[row] = True
+            if allies_plausible:
+                expected_share = float(res_qty_all[h_idx]) / max(1, world_cfg.heavy_k_req)
+                net_h = max(0.0, expected_share - travel_cost)
+                base_scores[row, int(ActionType.SEEK_HEAVY)] = (
+                    (0.5 + hunger) * (net_h / energy_max) * 3.0
                 )
 
-        # FOLLOW_TRAIL (I8)
-        grad = cache.pheromone_gradient[row]
-        grad_norm = float(np.linalg.norm(grad))
-        if grad_norm > 1e-6 or cache.pheromone_intensity[row] > 1e-4:
-            legality[row, int(ActionType.FOLLOW_TRAIL)] = True
-            if i8:
-                trail_strength = float(min(1.0, cache.pheromone_intensity[row] + grad_norm))
-                base_scores[row, int(ActionType.FOLLOW_TRAIL)] = trail_strength * (0.3 + hunger)
+    if i4 and np.any(has_any_danger):
+        for row in np.flatnonzero(has_any_danger).tolist():
+            slot = int(alive_slots[row])
+            pos = alive_pos[row]
+            danger = memory.nearest_danger(slot, pos, tick)
+            if danger is not None:
+                d_pos, severity = danger
+                away = pos - d_pos
+                dist = math.sqrt(float(np.dot(away, away)))
+                if dist < perc_r_15:
+                    legality[row, int(ActionType.FLEE)] = True
+                    raw_s = 1.0 - dist / perc_r_15
+                    safety = 0.1 if raw_s < 0.1 else (1.0 if raw_s > 1.0 else raw_s)
+                    base_scores[row, int(ActionType.FLEE)] = safety * (3.5 + severity * 4.0)
+                    flee_vectors[row] = away / dist if dist > 1e-9 else np.array([1.0, *([0.0] * (dims - 1))])
+                    has_flee_vector[row] = True
+
+    if s_cfg.group_formation:
+        join_cand = (gids < 0) & has_peer_arr
+        if np.any(join_cand):
+            legality[join_cand, int(ActionType.JOIN_GROUP)] = True
+            if i6:
+                has_groups = group_manager is not None and bool(group_manager.groups)
+                grp_list = [g for g in group_manager.groups.values() if g.member_slots] if has_groups and group_manager else []
+                cand_rows = np.flatnonzero(join_cand)
+                if grp_list:
+                    centroids = np.array([g.centroid for g in grp_list], dtype=np.float64)
+                    c_diffs = centroids[None, :, :] - alive_pos[cand_rows][:, None, :]
+                    c_d2 = np.einsum("cgd,cgd->cg", c_diffs, c_diffs)
+                    within_grp = c_d2 <= inter_r_sq
+                else:
+                    within_grp = np.zeros((cand_rows.size, 0), dtype=bool)
+
+                has_any_grp_near = np.any(within_grp, axis=1)
+                expected_cost = s_cfg.membership_cost * 5.0 + s_cfg.pool_tax
+                for c_idx, row in enumerate(cand_rows.tolist()):
+                    best_trust = 0.5
+                    if has_any_grp_near[c_idx]:
+                        slot = int(alive_slots[row])
+                        for g_idx in np.flatnonzero(within_grp[c_idx]).tolist():
+                            t = mean_trust_with_group(
+                                memory, agents, slot, grp_list[g_idx].member_slots
+                            )
+                            if t > best_trust:
+                                best_trust = t
+                    trust_term = (best_trust - 0.5) if i7 else 0.0
+                    expected_benefit = 0.35 + (0.25 if cache.nearest_heavy_idx[row] >= 0 else 0.0)
+                    raw_join = expected_benefit + trust_term - expected_cost
+                    base_scores[row, int(ActionType.JOIN_GROUP)] = max(0.0, raw_join) * (
+                        0.5 + float(group_prefs[row])
+                    )
+
+    grouped_rows = np.flatnonzero(gids >= 0)
+    if grouped_rows.size > 0 and group_manager is not None:
+        legality[grouped_rows, int(ActionType.LEAVE_GROUP)] = True
+        can_share = energies[grouped_rows] > (reserve + s_cfg.share_amount)
+        if np.any(can_share):
+            legality[grouped_rows[can_share], int(ActionType.SHARE)] = True
+        # Per-group lookup once per group instead of per member
+        grp_stats: dict[int, tuple[float, float]] = {}
+        for gid, grp in group_manager.groups.items():
+            cheater_loss = 0.0
+            if i7 and grp.member_slots:
+                low_count = int(np.count_nonzero(agents.contribution_ema[grp.member_slots] < s_cfg.theta_expel))
+                cheater_loss = 0.4 * (low_count / len(grp.member_slots))
+            benefit_est = min(0.6, grp.shared_pool / 200.0) + 0.15
+            leave_s = max(0.0, s_cfg.membership_cost * 5.0 + cheater_loss - benefit_est)
+            pool_need = max(0.0, 1.0 - grp.shared_pool / 120.0)
+            grp_stats[gid] = (leave_s, pool_need)
+
+        for row in grouped_rows.tolist():
+            st = grp_stats.get(int(gids[row]))
+            if st is None:
+                continue
+            base_scores[row, int(ActionType.LEAVE_GROUP)] = st[0]
+            if energies[row] > (reserve + s_cfg.share_amount):
+                base_scores[row, int(ActionType.SHARE)] = (
+                    float(share_biases[row]) * st[1] * (1.0 - float(hungers[row]))
+                )
 
     return InstinctOutput(
         base_scores=base_scores,
