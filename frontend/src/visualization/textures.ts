@@ -22,11 +22,10 @@ export function createBuildingFacadeTextures(): {
   normCanvas.height = h;
   const nctx = normCanvas.getContext("2d")!;
 
-  // Smoked architectural sky-reflective glass gradient
   const glassGrad = ctx.createLinearGradient(0, 0, 0, h);
-  glassGrad.addColorStop(0, "#3b5978");
-  glassGrad.addColorStop(0.45, "#233952");
-  glassGrad.addColorStop(1, "#162436");
+  glassGrad.addColorStop(0, "#3b5f82");
+  glassGrad.addColorStop(0.5, "#233c57");
+  glassGrad.addColorStop(1, "#142334");
   ctx.fillStyle = glassGrad;
   ctx.fillRect(0, 0, w, h);
 
@@ -42,18 +41,16 @@ export function createBuildingFacadeTextures(): {
   const rh = h / rows;
 
   for (let r = 0; r < rows; r++) {
-    // Structural architectural spandrel band every floor
-    ctx.fillStyle = r % 4 === 0 ? "#121a24" : "#1c2836";
+    ctx.fillStyle = r % 4 === 0 ? "#0f1722" : "#182433";
     ctx.fillRect(0, r * rh, w, 6);
 
-    nctx.fillStyle = "rgb(128,96,245)";
+    nctx.fillStyle = "rgb(128,90,245)";
     nctx.fillRect(0, r * rh, w, 4);
-    nctx.fillStyle = "rgb(128,162,245)";
+    nctx.fillStyle = "rgb(128,166,245)";
     nctx.fillRect(0, r * rh + 4, w, 2);
 
-    // Subtle interior horizontal shading variation per floor (coherent, no noisy speckles)
     const floorSeed = Math.sin(r * 17.3 + 2.1);
-    const floorHasWarmLight = r % 5 === 1 || floorSeed > 0.68;
+    const floorHasWarmLight = r % 5 === 1 || floorSeed > 0.65;
 
     for (let c = 0; c < cols; c++) {
       const bayX = c * cw;
@@ -62,21 +59,19 @@ export function createBuildingFacadeTextures(): {
       const winW = cw - 3;
       const winH = rh - 7;
 
-      // Clean glass reflection vertical subtle gradient per pane
       const suiteActive = floorHasWarmLight && ((c + r * 3) % 7 === 0 || (c + r * 3) % 7 === 1);
       if (suiteActive) {
-        ctx.fillStyle = "#5c7a96";
-        ectx.fillStyle = r % 2 === 0 ? "rgba(255, 224, 160, 0.78)" : "rgba(125, 211, 252, 0.55)";
+        ctx.fillStyle = "#6282a1";
+        ectx.fillStyle = r % 2 === 0 ? "rgba(255, 224, 155, 0.85)" : "rgba(125, 211, 252, 0.62)";
         ectx.fillRect(winX + 2, winY + 2, winW - 4, winH - 4);
       } else {
-        ctx.fillStyle = (c + r) % 3 === 0 ? "#2d4c6b" : "#1e354d";
+        ctx.fillStyle = (c + r) % 3 === 0 ? "#2d4c6b" : "#1c324a";
       }
       ctx.fillRect(winX, winY, winW, winH);
 
-      // Vertical anodized aluminum mullion + tangent bevel
-      ctx.fillStyle = "#0e151f";
+      ctx.fillStyle = "#0c131c";
       ctx.fillRect(bayX, r * rh, 2, rh);
-      nctx.fillStyle = "rgb(98,128,245)";
+      nctx.fillStyle = "rgb(96,128,245)";
       nctx.fillRect(bayX, r * rh, 2, rh);
     }
   }
@@ -101,23 +96,57 @@ export function createBuildingFacadeTextures(): {
   return { map, emissiveMap, normalMap };
 }
 
+export function createNeonBillboardTexture(
+  title: string,
+  subtitle: string,
+  accentColor: string,
+  bgColor = "#090f1d",
+): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, 512, 192);
+
+  // Sleek illuminated framing bars
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(8, 8, 496, 176);
+
+  ctx.fillStyle = accentColor;
+  ctx.font = "900 58px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(title, 256, 78);
+
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "600 24px monospace";
+  ctx.fillText(subtitle, 256, 140);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
 export function createRoadTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 512;
   const ctx = canvas.getContext("2d")!;
 
-  ctx.fillStyle = "#18202c";
+  ctx.fillStyle = "#161d28";
   ctx.fillRect(0, 0, 256, 512);
 
-  for (let i = 0; i < 3200; i++) {
+  for (let i = 0; i < 3600; i++) {
     const x = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1;
     const y = Math.abs(Math.sin(i * 78.233) * 23421.631) % 1;
-    ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.07)";
+    ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.08)";
     ctx.fillRect(x * 256, y * 512, 2, 2);
   }
 
-  // Concrete sidewalks & curbs
   ctx.fillStyle = "#64748b";
   ctx.fillRect(0, 0, 20, 512);
   ctx.fillRect(236, 0, 20, 512);
@@ -125,20 +154,17 @@ export function createRoadTexture(): THREE.CanvasTexture {
   ctx.fillRect(20, 0, 4, 512);
   ctx.fillRect(232, 0, 4, 512);
 
-  // Double yellow median
   ctx.fillStyle = "#eab308";
   ctx.fillRect(122, 0, 4, 512);
   ctx.fillRect(130, 0, 4, 512);
 
-  // Dashed lane lines
   ctx.fillStyle = "#e2e8f0";
   for (let y = 12; y < 512; y += 52) {
     ctx.fillRect(70, y, 4, 24);
     ctx.fillRect(182, y, 4, 24);
   }
 
-  // Zebra crosswalk at intersection edge
-  ctx.fillStyle = "rgba(241, 245, 249, 0.78)";
+  ctx.fillStyle = "rgba(241, 245, 249, 0.82)";
   for (let cx = 28; cx < 228; cx += 18) {
     ctx.fillRect(cx, 6, 10, 22);
   }

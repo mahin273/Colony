@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
@@ -403,6 +403,73 @@ function buildPalmGeometry(): { trunkGeo: THREE.BufferGeometry; frondGeo: THREE.
   return { trunkGeo, frondGeo };
 }
 
+function CloudLayers({ worldSize }: { worldSize: [number, number, number] }) {
+  const [sx, sy] = worldSize;
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const { cloudGeo, seeds } = useMemo(() => {
+    const p1 = new THREE.IcosahedronGeometry(1.0, 1).toNonIndexed();
+    p1.scale(2.6, 0.72, 1.5);
+    const p2 = new THREE.IcosahedronGeometry(0.75, 1).toNonIndexed();
+    p2.scale(1.9, 0.65, 1.2);
+    p2.translate(1.8, -0.15, 0.3);
+    const p3 = new THREE.IcosahedronGeometry(0.7, 1).toNonIndexed();
+    p3.scale(1.7, 0.6, 1.15);
+    p3.translate(-1.7, -0.18, -0.2);
+    const geo = mergeGeometries([p1, p2, p3], false)!;
+    p1.dispose();
+    p2.dispose();
+    p3.dispose();
+
+    const list = Array.from({ length: 34 }, (_, i) => {
+      const h1 = Math.abs(Math.sin(i * 19.7 + 1.3) * 43758.5) % 1;
+      const h2 = Math.abs(Math.sin(i * 73.1 + 4.2) * 29713.1) % 1;
+      const h3 = Math.abs(Math.sin(i * 41.9 + 7.5) * 19417.3) % 1;
+      return {
+        x: (h1 - 0.1) * sx * 1.4,
+        y: 520 + h3 * 220,
+        z: (h2 - 0.1) * sy * 1.4,
+        s: 65 + h3 * 75,
+        speed: 8 + h1 * 10,
+        yaw: h2 * Math.PI * 2,
+      };
+    });
+    return { cloudGeo: geo, seeds: list };
+  }, [sx, sy]);
+
+  useFrame(({ clock }) => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const t = clock.getElapsedTime();
+    const wrapW = sx * 1.8;
+    mesh.count = seeds.length;
+    seeds.forEach((c, i) => {
+      const px = (((c.x + t * c.speed) % wrapW) + wrapW) % wrapW - sx * 0.4;
+      dummy.position.set(px, c.y, c.z);
+      dummy.rotation.set(0, c.yaw, 0);
+      dummy.scale.setScalar(c.s);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+
+  useEffect(() => () => cloudGeo.dispose(), [cloudGeo]);
+
+  return (
+    <instancedMesh ref={meshRef} args={[cloudGeo, undefined, 34]}>
+      <meshStandardMaterial
+        color="#f1f5f9"
+        roughness={0.95}
+        metalness={0.0}
+        transparent
+        opacity={0.72}
+        depthWrite={false}
+      />
+    </instancedMesh>
+  );
+}
+
 function AmbientIslandScenery({
   worldSize,
   seed,
@@ -419,13 +486,18 @@ function AmbientIslandScenery({
   const rockRef = useRef<THREE.InstancedMesh>(null);
 
   const { treeGeo, palmTrunkGeo, palmFrondGeo, rockGeo, trees, palms, rocks } = useMemo(() => {
-    const c1 = new THREE.ConeGeometry(1.0, 2.2, 7).toNonIndexed();
-    c1.translate(0, 1.35, 0);
-    const c2 = new THREE.ConeGeometry(0.72, 1.6, 7).toNonIndexed();
-    c2.translate(0, 2.2, 0);
-    const tGeo = mergeGeometries([c1, c2], false)!;
-    c1.dispose();
-    c2.dispose();
+    // Richer 3-cluster broadleaf/cypress canopy
+    const f1 = new THREE.DodecahedronGeometry(0.95, 1).toNonIndexed();
+    f1.scale(1.0, 1.45, 1.0);
+    f1.translate(0, 1.8, 0);
+    const f2 = new THREE.DodecahedronGeometry(0.75, 1).toNonIndexed();
+    f2.translate(0.45, 1.45, 0.28);
+    const f3 = new THREE.DodecahedronGeometry(0.68, 1).toNonIndexed();
+    f3.translate(-0.42, 1.35, -0.22);
+    const tGeo = mergeGeometries([f1, f2, f3], false)!;
+    f1.dispose();
+    f2.dispose();
+    f3.dispose();
 
     const { trunkGeo, frondGeo } = buildPalmGeometry();
     const rGeo = new THREE.DodecahedronGeometry(1.0, 0).toNonIndexed();
@@ -682,6 +754,16 @@ function MapTerrain({
              float foam = smoothstep(0.85, -0.35, aboveSea) * step(0.55, wave);
              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.96, 1.0), foam * 0.55);
            }`,
+        )
+        .replace(
+          "#include <normal_fragment_maps>",
+          `#include <normal_fragment_maps>
+           float hC = terrainNoise(vTerrainWorldPos.xz * 0.09);
+           float hX = terrainNoise((vTerrainWorldPos.xz + vec2(0.8, 0.0)) * 0.09);
+           float hZ = terrainNoise((vTerrainWorldPos.xz + vec2(0.0, 0.8)) * 0.09);
+           float bumpStrength = mix(0.22, 0.72, smoothstep(0.18, 0.45, 1.0 - clamp(abs(vTerrainWorldNorm.y), 0.0, 1.0)));
+           vec3 wPerturb = vec3((hC - hX) * bumpStrength, 0.0, (hC - hZ) * bumpStrength);
+           normal = normalize(normal + (viewMatrix * vec4(wPerturb, 0.0)).xyz);`,
         );
     };
 
@@ -691,9 +773,9 @@ function MapTerrain({
       textureHeight: 512,
       waterNormals,
       sunDirection: SUN_DIR,
-      sunColor: 0xfff0d4,
-      waterColor: 0x053d5c,
-      distortionScale: 3.4,
+      sunColor: 0xffe8c2,
+      waterColor: 0x032b45,
+      distortionScale: 3.6,
       fog: true,
     });
     ocean.rotation.x = -Math.PI / 2;
@@ -1153,6 +1235,8 @@ function WorldBounds({ size }: { size: [number, number, number] }) {
 
 function CameraController({
   defaultTarget,
+  cameraPreset,
+  presetTrigger,
   agents,
   worldSize,
   seed,
@@ -1162,6 +1246,8 @@ function CameraController({
   followAgent,
 }: {
   defaultTarget: [number, number, number];
+  cameraPreset: { pos: [number, number, number]; target: [number, number, number] };
+  presetTrigger: number;
   agents: WorldAgent[];
   worldSize: [number, number, number];
   seed: number;
@@ -1181,6 +1267,14 @@ function CameraController({
       initializedRef.current = true;
     }
   }, [defaultTarget, camera]);
+
+  useEffect(() => {
+    if (presetTrigger > 0 && controlsRef.current) {
+      camera.position.set(...cameraPreset.pos);
+      controlsRef.current.target.set(...cameraPreset.target);
+      controlsRef.current.update();
+    }
+  }, [presetTrigger, cameraPreset, camera]);
 
   useFrame(() => {
     if (!followAgent || selectedAgentId === null || !controlsRef.current) return;
@@ -1219,15 +1313,41 @@ export function WorldScene() {
   const selectAgent = useSimulationStore((s) => s.selectAgent);
 
   const [sx, sy, sz] = worldSize;
+  const { cx, cy, half } = useMemo(() => cityZoneBounds(sx, sy), [sx, sy]);
+  const [camPresetId, setCamPresetId] = useState<"skyline" | "street" | "harbor" | "island">("skyline");
+  const [presetTrigger, setPresetTrigger] = useState(0);
+
+  const presetMap = useMemo(() => {
+    return {
+      skyline: {
+        pos: [sx * 0.45, Math.min(460, sx * 0.10), sy * 0.72] as [number, number, number],
+        target: [sx * 0.36, 75, sy * 0.50] as [number, number, number],
+      },
+      street: {
+        pos: [cx, CITY_GROUND_HEIGHT + 16, cy + half * 0.85] as [number, number, number],
+        target: [cx, CITY_GROUND_HEIGHT + 34, cy - half * 0.45] as [number, number, number],
+      },
+      harbor: {
+        pos: [cx - half - 520, 125, cy + 320] as [number, number, number],
+        target: [cx - half * 0.1, 60, cy] as [number, number, number],
+      },
+      island: {
+        pos: [sx * 0.85, Math.min(720, sx * 0.18), sy * 0.85] as [number, number, number],
+        target: [sx * 0.42, 45, sy * 0.48] as [number, number, number],
+      },
+    };
+  }, [sx, sy, cx, cy, half]);
+
+  const activePreset = presetMap[camPresetId];
   const center: [number, number, number] = layers.trueAltitude
     ? [sx / 2, sz / 2, sy / 2]
-    : [sx * 0.36, 75, sy * 0.50];
+    : activePreset.target;
 
   return (
     <div className="relative h-full w-full bg-slate-950">
       <Canvas
         shadows
-        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 0.62 }}
+        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 0.68 }}
         camera={{
           position: [sx * 0.45, Math.min(460, sx * 0.10), sy * 0.72],
           fov: 45,
@@ -1237,15 +1357,16 @@ export function WorldScene() {
         dpr={[1, 2]}
       >
         <color attach="background" args={["#3b82f6"]} />
-        <fogExp2 attach="fog" args={["#7db3e8", 0.000075]} />
+        <fogExp2 attach="fog" args={["#7db3e8", 0.000072]} />
         <AtmosphericSky radius={sx * 3.1} />
+        <CloudLayers worldSize={worldSize} />
         <PostProcessingPipeline />
-        <ambientLight intensity={0.42} />
-        <hemisphereLight args={["#dbeafe", "#2d4c2b", 0.72]} />
+        <ambientLight intensity={0.34} />
+        <hemisphereLight args={["#dbeafe", "#2d4c2b", 0.64]} />
         <directionalLight
           position={[SUN_DIR.x * 2200 + sx * 0.4, SUN_DIR.y * 4200, SUN_DIR.z * 2200 + sy * 0.5]}
-          intensity={1.95}
-          color="#fff1d6"
+          intensity={2.35}
+          color="#ffedd5"
           castShadow
           shadow-mapSize={[2048, 2048]}
           shadow-camera-left={-sx * 0.55}
@@ -1371,6 +1492,8 @@ export function WorldScene() {
 
         <CameraController
           defaultTarget={center}
+          cameraPreset={activePreset}
+          presetTrigger={presetTrigger}
           agents={agents}
           worldSize={worldSize}
           seed={seed}
@@ -1393,6 +1516,32 @@ export function WorldScene() {
           <span className="h-2.5 w-2.5 rounded-full bg-pink-500" /> Heavy
         </span>
         <span className="text-slate-400">Click any agent to inspect</span>
+      </div>
+
+      <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-lg border border-white/10 bg-slate-900/85 p-1 text-[11px] backdrop-blur-md">
+        {(
+          [
+            ["skyline", "Skyline"],
+            ["street", "Street Level"],
+            ["harbor", "Harbor Pier"],
+            ["island", "Island Overview"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => {
+              setCamPresetId(id);
+              setPresetTrigger((n) => n + 1);
+            }}
+            className={`rounded px-2 py-1 font-medium transition ${
+              camPresetId === id
+                ? "bg-sky-600 text-white shadow-sm"
+                : "text-slate-300 hover:bg-slate-800"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
     </div>
   );

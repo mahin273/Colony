@@ -3,17 +3,21 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { CITY_GROUND_HEIGHT, WATER_LEVEL, cityBuildingBoxes, cityZoneBounds, terrainSurfaceY } from "./terrain";
-import { createBuildingFacadeTextures, createRoadTexture } from "./textures";
+import {
+  createBuildingFacadeTextures,
+  createNeonBillboardTexture,
+  createRoadTexture,
+} from "./textures";
 
 const CAR_PALETTE = [
-  "#ef4444",
-  "#3b82f6",
+  "#dc2626",
+  "#2563eb",
   "#eab308",
-  "#10b981",
-  "#f8fafc",
+  "#059669",
+  "#f1f5f9",
   "#1e293b",
-  "#f97316",
-  "#a855f7",
+  "#ea580c",
+  "#7c3aed",
 ];
 
 function buildVehicleAndPropGeometries(): {
@@ -24,59 +28,107 @@ function buildVehicleAndPropGeometries(): {
   boatHullGeo: THREE.BufferGeometry;
   lampPoleGeo: THREE.BufferGeometry;
   lampBulbGeo: THREE.BufferGeometry;
+  umbrellaGeo: THREE.BufferGeometry;
 } {
-  const chassis = new THREE.BoxGeometry(1.48, 0.50, 3.35).toNonIndexed();
-  chassis.translate(0, 0.45, 0);
-  const carBodyGeo = mergeGeometries([chassis], false)!;
-  chassis.dispose();
+  // Sculpted beveled fastback sports coupe side profile extruded along X
+  const bodyShape = new THREE.Shape();
+  bodyShape.moveTo(-1.82, 0.24);
+  bodyShape.lineTo(1.85, 0.24);
+  bodyShape.lineTo(1.92, 0.44);
+  bodyShape.quadraticCurveTo(1.70, 0.72, 0.75, 0.78);
+  bodyShape.lineTo(0.25, 0.84);
+  bodyShape.lineTo(-1.55, 0.88);
+  bodyShape.lineTo(-1.86, 0.76);
+  bodyShape.closePath();
 
-  const cab = new THREE.BoxGeometry(1.22, 0.42, 1.62).toNonIndexed();
-  cab.translate(0, 0.90, -0.15);
+  const bodyExtrude = new THREE.ExtrudeGeometry(bodyShape, {
+    depth: 1.54,
+    bevelEnabled: true,
+    bevelThickness: 0.12,
+    bevelSize: 0.08,
+    bevelSegments: 2,
+  }).toNonIndexed();
+  bodyExtrude.rotateY(Math.PI / 2);
+  bodyExtrude.translate(-0.77, 0, 0);
+
+  // Rear wing spoiler
+  const wing = new THREE.BoxGeometry(1.48, 0.08, 0.28).toNonIndexed();
+  wing.translate(0, 1.02, -1.72);
+  const carBodyGeo = mergeGeometries([bodyExtrude, wing], false)!;
+  bodyExtrude.dispose();
+  wing.dispose();
+
+  // Swept aerodynamic glass greenhouse + 4 deep wheels
+  const cabShape = new THREE.Shape();
+  cabShape.moveTo(-1.12, 0.74);
+  cabShape.lineTo(0.70, 0.74);
+  cabShape.quadraticCurveTo(0.22, 1.18, -0.35, 1.18);
+  cabShape.quadraticCurveTo(-0.85, 1.16, -1.12, 0.74);
+  const cabExt = new THREE.ExtrudeGeometry(cabShape, {
+    depth: 1.24,
+    bevelEnabled: true,
+    bevelThickness: 0.07,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+  }).toNonIndexed();
+  cabExt.rotateY(Math.PI / 2);
+  cabExt.translate(-0.62, 0, 0);
+
   const wheels: THREE.BufferGeometry[] = [];
   for (const [wx, wz] of [
-    [-0.75, 1.0],
-    [0.75, 1.0],
-    [-0.75, -1.0],
-    [0.75, -1.0],
+    [-0.80, 1.12],
+    [0.80, 1.12],
+    [-0.80, -1.10],
+    [0.80, -1.10],
   ]) {
-    const w = new THREE.CylinderGeometry(0.28, 0.28, 0.22, 10).toNonIndexed();
-    w.rotateZ(Math.PI / 2);
-    w.translate(wx, 0.28, wz);
-    wheels.push(w);
+    const tire = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14).toNonIndexed();
+    tire.rotateZ(Math.PI / 2);
+    tire.translate(wx, 0.32, wz);
+    wheels.push(tire);
   }
-  const carCabinGeo = mergeGeometries([cab, ...wheels], false)!;
-  cab.dispose();
+  const carCabinGeo = mergeGeometries([cabExt, ...wheels], false)!;
+  cabExt.dispose();
   for (const w of wheels) w.dispose();
 
-  const hlL = new THREE.BoxGeometry(0.24, 0.12, 0.08).toNonIndexed();
-  hlL.translate(-0.46, 0.50, 1.68);
-  const hlR = new THREE.BoxGeometry(0.24, 0.12, 0.08).toNonIndexed();
-  hlR.translate(0.46, 0.50, 1.68);
+  const hlL = new THREE.BoxGeometry(0.28, 0.12, 0.10).toNonIndexed();
+  hlL.translate(-0.48, 0.50, 1.92);
+  const hlR = new THREE.BoxGeometry(0.28, 0.12, 0.10).toNonIndexed();
+  hlR.translate(0.48, 0.50, 1.92);
   const carHeadGeo = mergeGeometries([hlL, hlR], false)!;
   hlL.dispose();
   hlR.dispose();
 
-  const tlL = new THREE.BoxGeometry(0.32, 0.12, 0.08).toNonIndexed();
-  tlL.translate(-0.44, 0.52, -1.68);
-  const tlR = new THREE.BoxGeometry(0.32, 0.12, 0.08).toNonIndexed();
-  tlR.translate(0.44, 0.52, -1.68);
-  const carTailGeo = mergeGeometries([tlL, tlR], false)!;
-  tlL.dispose();
-  tlR.dispose();
+  // Full-width sports car ruby rear LED lightbar
+  const tailStrip = new THREE.BoxGeometry(1.36, 0.11, 0.08).toNonIndexed();
+  tailStrip.translate(0, 0.64, -1.90);
+  const carTailGeo = mergeGeometries([tailStrip], false)!;
+  tailStrip.dispose();
 
-  const hull = new THREE.BoxGeometry(2.0, 0.72, 4.9).toNonIndexed();
-  hull.translate(0, 0.24, 0);
-  const bow = new THREE.ConeGeometry(1.0, 1.8, 4).toNonIndexed();
-  bow.rotateY(Math.PI / 4);
-  bow.rotateX(Math.PI / 2);
-  bow.scale(1.0, 0.52, 1.0);
-  bow.translate(0, 0.34, 3.25);
-  const deckCab = new THREE.BoxGeometry(1.42, 0.85, 2.1).toNonIndexed();
-  deckCab.translate(0, 1.02, -0.35);
-  const boatHullGeo = mergeGeometries([hull, bow, deckCab], false)!;
-  hull.dispose();
-  bow.dispose();
+  // Sculpted luxury cabin yacht hull
+  const boatShape = new THREE.Shape();
+  boatShape.moveTo(-2.7, 0.0);
+  boatShape.lineTo(2.4, 0.0);
+  boatShape.quadraticCurveTo(3.9, 0.35, 4.3, 1.15);
+  boatShape.lineTo(-2.8, 0.95);
+  boatShape.closePath();
+  const hullExt = new THREE.ExtrudeGeometry(boatShape, {
+    depth: 1.95,
+    bevelEnabled: true,
+    bevelThickness: 0.14,
+    bevelSize: 0.10,
+    bevelSegments: 2,
+  }).toNonIndexed();
+  hullExt.rotateY(Math.PI / 2);
+  hullExt.translate(-0.975, 0, 0);
+
+  const deckCab = new THREE.BoxGeometry(1.56, 0.85, 2.55).toNonIndexed();
+  deckCab.translate(0, 1.38, -0.5);
+  const flyBridge = new THREE.BoxGeometry(1.22, 0.52, 1.45).toNonIndexed();
+  flyBridge.translate(0, 2.02, -0.75);
+  const boatHullGeo = mergeGeometries([hullExt, deckCab, flyBridge], false)!;
+  hullExt.dispose();
   deckCab.dispose();
+  flyBridge.dispose();
 
   const pole = new THREE.CylinderGeometry(0.26, 0.36, 12.0, 6).toNonIndexed();
   pole.translate(0, 6.0, 0);
@@ -91,7 +143,24 @@ function buildVehicleAndPropGeometries(): {
   const lampBulbGeo = mergeGeometries([bulb], false)!;
   bulb.dispose();
 
-  return { carBodyGeo, carCabinGeo, carHeadGeo, carTailGeo, boatHullGeo, lampPoleGeo, lampBulbGeo };
+  const uShade = new THREE.ConeGeometry(1.4, 0.65, 8).toNonIndexed();
+  uShade.translate(0, 1.35, 0);
+  const uPole = new THREE.CylinderGeometry(0.08, 0.08, 1.4, 6).toNonIndexed();
+  uPole.translate(0, 0.7, 0);
+  const umbrellaGeo = mergeGeometries([uShade, uPole], false)!;
+  uShade.dispose();
+  uPole.dispose();
+
+  return {
+    carBodyGeo,
+    carCabinGeo,
+    carHeadGeo,
+    carTailGeo,
+    boatHullGeo,
+    lampPoleGeo,
+    lampBulbGeo,
+    umbrellaGeo,
+  };
 }
 
 function PatrolHelicopter({
@@ -123,42 +192,32 @@ function PatrolHelicopter({
       groupRef.current.position.set(px, altitude + Math.sin(t * 2.2) * 8, pz);
       groupRef.current.rotation.set(0.08, Math.atan2(vx, vz), 0);
     }
-    if (rotorRef.current) {
-      rotorRef.current.rotation.y = clock.getElapsedTime() * 18;
-    }
-    if (tailRotorRef.current) {
-      tailRotorRef.current.rotation.x = clock.getElapsedTime() * 24;
-    }
+    if (rotorRef.current) rotorRef.current.rotation.y = clock.getElapsedTime() * 18;
+    if (tailRotorRef.current) tailRotorRef.current.rotation.x = clock.getElapsedTime() * 24;
   });
 
   return (
-    <group ref={groupRef} scale={2.4}>
-      {/* Sleek fuselage */}
+    <group ref={groupRef} scale={2.5}>
       <mesh castShadow>
         <boxGeometry args={[2.2, 2.0, 5.2]} />
-        <meshPhysicalMaterial color="#1e293b" roughness={0.22} metalness={0.75} clearcoat={0.8} />
+        <meshPhysicalMaterial color="#0f172a" roughness={0.2} metalness={0.8} clearcoat={0.85} />
       </mesh>
-      {/* Tinted cockpit dome */}
       <mesh position={[0, -0.1, 2.6]}>
         <sphereGeometry args={[1.15, 10, 8]} />
         <meshPhysicalMaterial color="#0284c7" roughness={0.08} metalness={0.5} clearcoat={1.0} />
       </mesh>
-      {/* Tail boom */}
       <mesh position={[0, 0.3, -4.8]}>
         <boxGeometry args={[0.55, 0.65, 5.6]} />
         <meshStandardMaterial color="#334155" roughness={0.35} metalness={0.7} />
       </mesh>
-      {/* Main spinning rotor */}
       <mesh ref={rotorRef} position={[0, 1.35, 0]}>
         <boxGeometry args={[14.5, 0.12, 0.45]} />
         <meshStandardMaterial color="#0f172a" roughness={0.4} metalness={0.8} />
       </mesh>
-      {/* Tail rotor */}
       <mesh ref={tailRotorRef} position={[0.45, 0.5, -7.4]}>
         <boxGeometry args={[0.1, 2.6, 0.25]} />
         <meshStandardMaterial color="#cbd5e1" />
       </mesh>
-      {/* Strobe & spotlight */}
       <mesh position={[0, -1.05, 2.4]}>
         <sphereGeometry args={[0.38, 8, 6]} />
         <meshBasicMaterial color={[2.5, 2.2, 1.4]} toneMapped={false} />
@@ -167,6 +226,89 @@ function PatrolHelicopter({
         <sphereGeometry args={[0.25, 8, 6]} />
         <meshBasicMaterial color={[2.8, 0.35, 0.35]} toneMapped={false} />
       </mesh>
+    </group>
+  );
+}
+
+function SuspensionBridge({
+  startX,
+  yDeck,
+  zCenter,
+  spanLen,
+  roadWidth,
+  roadTex,
+}: {
+  startX: number;
+  yDeck: number;
+  zCenter: number;
+  spanLen: number;
+  roadWidth: number;
+  roadTex: THREE.CanvasTexture;
+}) {
+  const cableGeos = useMemo(() => {
+    const hw = roadWidth * 0.46;
+    const midX = startX + spanLen * 0.5;
+    const p1X = startX + spanLen * 0.28;
+    const p2X = startX + spanLen * 0.72;
+    const towerTopY = yDeck + 95;
+    const geos: THREE.BufferGeometry[] = [];
+    for (const zSign of [-1, 1]) {
+      const z = zCenter + zSign * hw;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(startX, yDeck + 4, z),
+        new THREE.Vector3(p1X, towerTopY, z),
+        new THREE.Vector3(midX, yDeck + 22, z),
+        new THREE.Vector3(p2X, towerTopY, z),
+        new THREE.Vector3(startX + spanLen, yDeck + 4, z),
+      ]);
+      geos.push(new THREE.TubeGeometry(curve, 32, 1.6, 6, false).toNonIndexed());
+    }
+    const merged = mergeGeometries(geos, false)!;
+    for (const g of geos) g.dispose();
+    return merged;
+  }, [startX, yDeck, zCenter, spanLen, roadWidth]);
+
+  useEffect(() => () => cableGeos.dispose(), [cableGeos]);
+
+  const pylonXs = [startX + spanLen * 0.28, startX + spanLen * 0.72];
+
+  return (
+    <group>
+      {/* Bridge paved highway deck */}
+      <mesh
+        position={[startX + spanLen * 0.5, yDeck, zCenter]}
+        rotation={[0, Math.PI / 2, 0]}
+        receiveShadow
+        castShadow
+      >
+        <boxGeometry args={[roadWidth * 0.85, 2.5, spanLen]} />
+        <meshStandardMaterial map={roadTex} roughness={0.78} />
+      </mesh>
+      {/* Main suspension cables */}
+      <mesh geometry={cableGeos} castShadow>
+        <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.28} />
+      </mesh>
+      {/* Twin steel suspension pylons with red aviation lights */}
+      {pylonXs.map((px, idx) => (
+        <group key={idx} position={[px, yDeck, zCenter]}>
+          {[-roadWidth * 0.46, roadWidth * 0.46].map((pz, pIdx) => (
+            <group key={pIdx} position={[0, 0, pz]}>
+              <mesh position={[0, 48, 0]} castShadow>
+                <boxGeometry args={[5.5, 102, 5.5]} />
+                <meshStandardMaterial color="#475569" metalness={0.65} roughness={0.35} />
+              </mesh>
+              <mesh position={[0, 100, 0]}>
+                <sphereGeometry args={[2.0, 8, 6]} />
+                <meshBasicMaterial color={[2.8, 0.35, 0.3]} toneMapped={false} />
+              </mesh>
+            </group>
+          ))}
+          <mesh position={[0, 74, 0]}>
+            <boxGeometry args={[4.2, 4.5, roadWidth * 0.94]} />
+            <meshStandardMaterial color="#475569" metalness={0.65} roughness={0.35} />
+          </mesh>
+        </group>
+      ))}
     </group>
   );
 }
@@ -190,6 +332,15 @@ export function CityAndOceanProps({
     () => createBuildingFacadeTextures(),
     [],
   );
+  const billboards = useMemo(
+    () => [
+      createNeonBillboardTexture("BAYSIDE", "PACIFIC COAST PLAZA", "#38bdf8"),
+      createNeonBillboardTexture("SOLARIS", "CLEAN ENERGY CORP", "#fbbf24"),
+      createNeonBillboardTexture("ORBIT", "METROPOLIS TELECOM", "#f472b6"),
+      createNeonBillboardTexture("VENTURA", "DOWNTOWN FINANCIAL", "#34d399"),
+    ],
+    [],
+  );
   const {
     carBodyGeo,
     carCabinGeo,
@@ -198,6 +349,7 @@ export function CityAndOceanProps({
     boatHullGeo,
     lampPoleGeo,
     lampBulbGeo,
+    umbrellaGeo,
   } = useMemo(() => buildVehicleAndPropGeometries(), []);
 
   const towerTex = useMemo(() => {
@@ -230,6 +382,7 @@ export function CityAndOceanProps({
       towerTex.dispose();
       towerEmissive.dispose();
       towerNormal.dispose();
+      for (const b of billboards) b.dispose();
       carBodyGeo.dispose();
       carCabinGeo.dispose();
       carHeadGeo.dispose();
@@ -237,6 +390,7 @@ export function CityAndOceanProps({
       boatHullGeo.dispose();
       lampPoleGeo.dispose();
       lampBulbGeo.dispose();
+      umbrellaGeo.dispose();
     };
   }, [
     roadTex,
@@ -246,6 +400,7 @@ export function CityAndOceanProps({
     towerTex,
     towerEmissive,
     towerNormal,
+    billboards,
     carBodyGeo,
     carCabinGeo,
     carHeadGeo,
@@ -253,6 +408,7 @@ export function CityAndOceanProps({
     boatHullGeo,
     lampPoleGeo,
     lampBulbGeo,
+    umbrellaGeo,
   ]);
 
   const blocks = 4;
@@ -269,15 +425,17 @@ export function CityAndOceanProps({
     return segs;
   }, [cx, cy, half, cell, roadWidth]);
 
+  // Countryside highway connecting east from the Suspension Bridge
+  const bridgeLen = 460;
   const highwayPillars = useMemo(() => {
     const segs: { x: number; y: number; z: number; rotY: number; tilt: number; len: number }[] = [];
-    const steps = 12;
+    const steps = 8;
     const stepLen = 95;
-    let prevX = cx + half;
-    let prevY = CITY_GROUND_HEIGHT + 0.14;
+    let prevX = cx + half + bridgeLen;
+    let prevY = CITY_GROUND_HEIGHT + 0.2;
     for (let s = 1; s <= steps; s++) {
-      const nx = cx + half + s * stepLen;
-      const ny = Math.max(WATER_LEVEL + 4.5, terrainSurfaceY(nx, cy, sx, sy, seed, true) + 0.65);
+      const nx = prevX + stepLen;
+      const ny = Math.max(WATER_LEVEL + 4.5, terrainSurfaceY(nx, cy, sx, sy, seed, true) + 0.7);
       const dy = ny - prevY;
       const dist = Math.hypot(stepLen, dy);
       segs.push({
@@ -334,8 +492,8 @@ export function CityAndOceanProps({
   const carDummy = useMemo(() => new THREE.Object3D(), []);
   const carColor = useMemo(() => new THREE.Color(), []);
 
-  const CAR_COUNT = 44;
-  const BOAT_COUNT = 12;
+  const CAR_COUNT = 48;
+  const BOAT_COUNT = 14;
 
   useEffect(() => {
     const mesh = carBodyRef.current;
@@ -363,7 +521,7 @@ export function CityAndOceanProps({
         const roadIdx = i % (blocks + 1);
         const horiz = i % 2 === 0;
         const dir = i % 4 < 2 ? 1 : -1;
-        const speed = 40 + (i % 5) * 11;
+        const speed = 42 + (i % 5) * 12;
         const prog = (((t * speed + i * 167) % span) + span) % span;
 
         let x: number;
@@ -407,7 +565,7 @@ export function CityAndOceanProps({
         const bx = sx * 0.5 + Math.cos(angle) * radiusX;
         const bz = sy * 0.5 + Math.sin(angle) * radiusY;
         const tangYaw = angle + (i % 2 === 0 ? Math.PI : 0);
-        carDummy.position.set(bx, WATER_LEVEL + Math.sin(t * 2.1 + i) * 0.45, bz);
+        carDummy.position.set(bx, WATER_LEVEL + Math.sin(t * 2.1 + i) * 0.42, bz);
         carDummy.rotation.set(0, -tangYaw, 0);
         carDummy.scale.setScalar(9.0);
         carDummy.updateMatrix();
@@ -426,31 +584,55 @@ export function CityAndOceanProps({
     <group>
       {showCity && (
         <>
-          {/* Flush brushed-stone urban ground apron (sits seamlessly over sculpted terrain plateau) */}
           <mesh
             position={[cx, CITY_GROUND_HEIGHT + 0.04, cy]}
             rotation={[-Math.PI / 2, 0, 0]}
             receiveShadow
           >
             <planeGeometry args={[half * 2 + roadWidth * 1.4, half * 2 + roadWidth * 1.4]} />
-            <meshStandardMaterial color="#374151" roughness={0.88} metalness={0.05} />
+            <meshStandardMaterial color="#334155" roughness={0.88} metalness={0.05} />
           </mesh>
 
-          {/* Coastal wooden pier & pilings */}
+          {/* Coastal harbor boardwalk pier & docked yachts + beach parasols */}
           <group position={[pierX, WATER_LEVEL + 2.4, cy]}>
             <mesh receiveShadow castShadow>
-              <boxGeometry args={[260, 2.6, 42]} />
+              <boxGeometry args={[280, 2.6, 46]} />
               <meshStandardMaterial color="#78563a" roughness={0.86} />
             </mesh>
-            {[-110, -40, 40, 110].map((px, idx) => (
-              <mesh key={idx} position={[px, -8, 16]}>
+            {[-120, -40, 40, 120].map((px, idx) => (
+              <mesh key={idx} position={[px, -8, 18]}>
                 <cylinderGeometry args={[2.0, 2.0, 16, 8]} />
                 <meshStandardMaterial color="#334155" roughness={0.9} />
               </mesh>
             ))}
+            {[-80, 0, 80].map((px, idx) => (
+              <mesh key={`u-${idx}`} geometry={umbrellaGeo} position={[px, 1.3, 12]} scale={8.5} castShadow>
+                <meshStandardMaterial color={idx % 2 === 0 ? "#ef4444" : "#38bdf8"} roughness={0.7} />
+              </mesh>
+            ))}
+            {[-75, 45].map((px, idx) => (
+              <mesh
+                key={`my-${idx}`}
+                geometry={boatHullGeo}
+                position={[px, -2.0, idx % 2 === 0 ? 44 : -44]}
+                rotation={[0, Math.PI / 2, 0]}
+                scale={8.2}
+                castShadow
+              >
+                <meshPhysicalMaterial color="#f8fafc" roughness={0.18} clearcoat={0.8} />
+              </mesh>
+            ))}
           </group>
 
-          {/* Outgoing countryside highway segments */}
+          {/* Sweeping East Coast Suspension Bridge + Countryside Highway */}
+          <SuspensionBridge
+            startX={cx + half}
+            yDeck={CITY_GROUND_HEIGHT + 0.5}
+            zCenter={cy}
+            spanLen={bridgeLen}
+            roadWidth={roadWidth}
+            roadTex={roadTex}
+          />
           {highwayPillars.map((seg, i) => (
             <group key={`hw-${i}`} position={[seg.x, seg.y, seg.z]} rotation={[0, seg.rotY, 0]}>
               <mesh rotation={[seg.tilt, 0, 0]} receiveShadow>
@@ -474,18 +656,14 @@ export function CityAndOceanProps({
           ))}
 
           {/* Avenue streetlights with bloom-enabled warm bulbs */}
-          <instancedMesh
-            ref={lampPoleRef}
-            args={[lampPoleGeo, undefined, lampCount.length]}
-            castShadow
-          >
+          <instancedMesh ref={lampPoleRef} args={[lampPoleGeo, undefined, lampCount.length]} castShadow>
             <meshStandardMaterial color="#475569" roughness={0.4} metalness={0.75} />
           </instancedMesh>
           <instancedMesh ref={lampBulbRef} args={[lampBulbGeo, undefined, lampCount.length]}>
             <meshBasicMaterial color={[2.2, 1.75, 0.85]} toneMapped={false} />
           </instancedMesh>
 
-          {/* Central civic botanical plaza & monument fountain */}
+          {/* Central civic botanical plaza & fountain */}
           <mesh position={[plazaX, CITY_GROUND_HEIGHT + 0.35, plazaZ]} receiveShadow>
             <boxGeometry args={[cell * 0.68, 0.5, cell * 0.68]} />
             <meshStandardMaterial color="#166534" roughness={0.92} />
@@ -496,21 +674,16 @@ export function CityAndOceanProps({
           </mesh>
           <mesh position={[plazaX, CITY_GROUND_HEIGHT + 2.4, plazaZ]}>
             <cylinderGeometry args={[23, 23, 0.6, 24]} />
-            <meshPhysicalMaterial
-              color="#0284c7"
-              roughness={0.06}
-              metalness={0.35}
-              clearcoat={0.95}
-            />
+            <meshPhysicalMaterial color="#0284c7" roughness={0.06} metalness={0.35} clearcoat={0.95} />
           </mesh>
 
-          {/* Architecturally detailed skyline towers */}
+          {/* Architecturally varied skyline towers with billboards */}
           {buildings.map((b, idx) => {
             const archetype = idx % 4;
             const podiumH = Math.max(20, b.tall * 0.22);
+            const billboardTex = billboards[idx % billboards.length];
 
             if (archetype === 0) {
-              // Tapered Crystal Supertall with illuminated cyan sky crown
               const midH = b.tall * 1.48;
               const topH = b.tall * 0.65;
               const totalH = podiumH + midH + topH;
@@ -527,10 +700,10 @@ export function CityAndOceanProps({
                       normalMap={towerNormal}
                       emissiveMap={towerEmissive}
                       emissive="#ffffff"
-                      emissiveIntensity={0.65}
+                      emissiveIntensity={0.7}
                       roughness={0.12}
                       metalness={0.86}
-                      envMapIntensity={1.4}
+                      envMapIntensity={1.45}
                     />
                   </mesh>
                   <mesh position={[0, podiumH + midH + topH * 0.5, 0]} castShadow>
@@ -540,13 +713,12 @@ export function CityAndOceanProps({
                       normalMap={towerNormal}
                       emissiveMap={towerEmissive}
                       emissive="#ffffff"
-                      emissiveIntensity={0.8}
+                      emissiveIntensity={0.85}
                       roughness={0.1}
                       metalness={0.9}
                       envMapIntensity={1.6}
                     />
                   </mesh>
-                  {/* Luminous architectural crown ring */}
                   <mesh position={[0, totalH + 1.2, 0]} rotation={[Math.PI / 2, 0, 0]}>
                     <torusGeometry args={[b.hw * 0.28, 1.4, 8, 16]} />
                     <meshBasicMaterial color={[0.6, 1.8, 2.5]} toneMapped={false} />
@@ -564,7 +736,6 @@ export function CityAndOceanProps({
             }
 
             if (archetype === 1) {
-              // Twin Office Towers joined by skybridge + structural external pilasters
               const towerH = b.tall * 1.50;
               const offset = b.hw * 0.48;
               return (
@@ -582,22 +753,17 @@ export function CityAndOceanProps({
                           normalMap={towerNormal}
                           emissiveMap={towerEmissive}
                           emissive="#ffffff"
-                          emissiveIntensity={0.6}
+                          emissiveIntensity={0.65}
                           roughness={0.14}
                           metalness={0.82}
-                          envMapIntensity={1.4}
+                          envMapIntensity={1.45}
                         />
                       </mesh>
-                      {/* Exterior steel corner fins for real architectural depth */}
                       {[-1, 1].map((sxSign) =>
                         [-1, 1].map((szSign) => (
                           <mesh
                             key={`${sxSign}-${szSign}`}
-                            position={[
-                              sxSign * b.hw * 0.36,
-                              towerH * 0.5,
-                              szSign * b.hd * 0.73,
-                            ]}
+                            position={[sxSign * b.hw * 0.36, towerH * 0.5, szSign * b.hd * 0.73]}
                           >
                             <boxGeometry args={[3.5, towerH + 4, 3.5]} />
                             <meshStandardMaterial color="#1e293b" metalness={0.8} roughness={0.3} />
@@ -610,12 +776,16 @@ export function CityAndOceanProps({
                     <boxGeometry args={[b.hw * 0.55, 16, b.hd * 0.68]} />
                     <meshStandardMaterial color="#94a3b8" roughness={0.2} metalness={0.85} />
                   </mesh>
+                  {/* Neon billboard perched over the podium plaza */}
+                  <mesh position={[0, podiumH + 14, b.hd * 0.96]}>
+                    <boxGeometry args={[b.hw * 1.45, 22, 2.5]} />
+                    <meshBasicMaterial map={billboardTex} toneMapped={false} />
+                  </mesh>
                 </group>
               );
             }
 
             if (archetype === 2) {
-              // Cylindrical Curtain-Wall Atrium Tower + Helipad Ring
               const towerH = b.tall * 1.65;
               const rad = Math.min(b.hw, b.hd) * 0.88;
               return (
@@ -631,10 +801,10 @@ export function CityAndOceanProps({
                       normalMap={towerNormal}
                       emissiveMap={towerEmissive}
                       emissive="#ffffff"
-                      emissiveIntensity={0.62}
+                      emissiveIntensity={0.68}
                       roughness={0.1}
                       metalness={0.88}
-                      envMapIntensity={1.6}
+                      envMapIntensity={1.65}
                     />
                   </mesh>
                   <mesh position={[0, podiumH + towerH + 1.5, 0]}>
@@ -649,7 +819,6 @@ export function CityAndOceanProps({
               );
             }
 
-            // Archetype 3: Stepped Terraced Limestone & Glass HQ
             const t1 = b.tall * 0.85;
             const t2 = b.tall * 0.62;
             return (
@@ -665,7 +834,7 @@ export function CityAndOceanProps({
                     normalMap={towerNormal}
                     emissiveMap={towerEmissive}
                     emissive="#ffffff"
-                    emissiveIntensity={0.5}
+                    emissiveIntensity={0.55}
                     color="#d6d3d1"
                     roughness={0.22}
                     metalness={0.55}
@@ -679,16 +848,19 @@ export function CityAndOceanProps({
                     normalMap={towerNormal}
                     emissiveMap={towerEmissive}
                     emissive="#ffffff"
-                    emissiveIntensity={0.62}
+                    emissiveIntensity={0.65}
                     roughness={0.12}
                     metalness={0.82}
-                    envMapIntensity={1.4}
+                    envMapIntensity={1.45}
                   />
                 </mesh>
-                {/* Warm penthouse terrace band */}
                 <mesh position={[0, podiumH + t1 + t2 + 2.5, 0]}>
                   <boxGeometry args={[b.hw * 0.92, 3.2, b.hd * 0.92]} />
                   <meshBasicMaterial color={[2.1, 1.5, 0.7]} toneMapped={false} />
+                </mesh>
+                <mesh position={[0, podiumH + t1 + t2 + 16, 0]}>
+                  <boxGeometry args={[b.hw * 1.15, 22, 2.8]} />
+                  <meshBasicMaterial map={billboardTex} toneMapped={false} />
                 </mesh>
               </group>
             );
@@ -696,14 +868,13 @@ export function CityAndOceanProps({
         </>
       )}
 
-      {/* Animated street vehicles + circling helicopters */}
       {showVehicles && showCity && (
         <group>
           <instancedMesh ref={carBodyRef} args={[carBodyGeo, undefined, CAR_COUNT]} castShadow>
-            <meshPhysicalMaterial roughness={0.16} metalness={0.82} clearcoat={1.0} />
+            <meshPhysicalMaterial roughness={0.14} metalness={0.85} clearcoat={1.0} />
           </instancedMesh>
           <instancedMesh ref={carCabRef} args={[carCabinGeo, undefined, CAR_COUNT]} castShadow>
-            <meshStandardMaterial color="#0f172a" roughness={0.15} metalness={0.45} />
+            <meshPhysicalMaterial color="#0f172a" roughness={0.1} metalness={0.5} clearcoat={1.0} />
           </instancedMesh>
           <instancedMesh ref={carHeadRef} args={[carHeadGeo, undefined, CAR_COUNT]}>
             <meshBasicMaterial color={[2.6, 2.4, 1.8]} toneMapped={false} />
@@ -714,7 +885,7 @@ export function CityAndOceanProps({
           <PatrolHelicopter
             cx={cx}
             cy={cy}
-            radius={half * 0.92}
+            radius={half * 0.85}
             altitude={CITY_GROUND_HEIGHT + 245}
             phaseOffset={0.4}
             speed={0.22}
@@ -722,7 +893,7 @@ export function CityAndOceanProps({
           <PatrolHelicopter
             cx={cx - half * 0.25}
             cy={cy + half * 0.2}
-            radius={half * 1.15}
+            radius={half * 1.1}
             altitude={CITY_GROUND_HEIGHT + 290}
             phaseOffset={3.1}
             speed={-0.16}
@@ -730,7 +901,6 @@ export function CityAndOceanProps({
         </group>
       )}
 
-      {/* Ocean vessels */}
       {showVehicles && (
         <instancedMesh ref={boatRef} args={[boatHullGeo, undefined, BOAT_COUNT]} castShadow>
           <meshPhysicalMaterial color="#f8fafc" roughness={0.2} metalness={0.18} clearcoat={0.7} />
