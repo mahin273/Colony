@@ -116,29 +116,29 @@ export function terrainSampleAt(
   if (elevation < -0.22) {
     const t = (elevation + 1.0) / 0.78;
     height = lerp(2.0, WATER_LEVEL - 0.3, t);
-    rgb = lerpRgb([10, 42, 74], [14, 108, 158], t);
+    rgb = lerpRgb([8, 56, 102], [16, 138, 178], t);
   } else if (elevation < -0.06) {
     const t = (elevation + 0.22) / 0.16;
     height = lerp(WATER_LEVEL - 0.3, 16.5, t);
-    rgb = lerpRgb([172, 144, 96], [214, 188, 134], t);
+    rgb = lerpRgb([204, 174, 118], [236, 214, 162], t);
   } else if (elevation < 0.26) {
     const t = (elevation + 0.06) / 0.32;
     height = lerp(16.5, 34.5, t);
-    const lush = lerpRgb([54, 112, 58], [34, 84, 46], moist);
-    const dry = lerpRgb([96, 128, 66], [62, 102, 52], t);
-    rgb = lerpRgb(dry, lush, 0.65);
+    const sage = lerpRgb([86, 116, 62], [116, 132, 70], moist);
+    const chaparral = lerpRgb([182, 154, 88], [156, 128, 70], t);
+    rgb = lerpRgb(chaparral, sage, 0.42 + moist * 0.25);
   } else if (elevation < 0.48) {
     const t = (elevation - 0.26) / 0.22;
     height = lerp(34.5, 60.5, t);
-    rgb = lerpRgb([38, 86, 48], [84, 96, 62], t);
+    rgb = lerpRgb([164, 136, 78], [176, 132, 82], t);
   } else if (elevation < 0.68) {
     const t = (elevation - 0.48) / 0.20;
     height = lerp(60.5, 96.5, t);
-    rgb = lerpRgb([92, 95, 98], [134, 138, 144], t);
+    rgb = lerpRgb([152, 122, 86], [168, 138, 104], t);
   } else {
     const t = (elevation - 0.68) / 0.32;
     height = lerp(96.5, 132.5, t);
-    rgb = lerpRgb([145, 150, 158], [228, 236, 245], t);
+    rgb = lerpRgb([158, 134, 102], [186, 166, 138], t);
   }
 
   let cityBlend = 0;

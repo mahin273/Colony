@@ -287,7 +287,7 @@ function ShadowsMesh({
   );
 }
 
-const SUN_DIR = new THREE.Vector3(0.76, 0.24, -0.34).normalize();
+const SUN_DIR = new THREE.Vector3(-0.45, 0.48, 0.55).normalize();
 
 function AtmosphericSky({ radius }: { radius: number }) {
   const { gl, scene } = useThree();
@@ -295,10 +295,10 @@ function AtmosphericSky({ radius }: { radius: number }) {
     const s = new Sky();
     s.scale.setScalar(radius * 2.2);
     const u = s.material.uniforms;
-    u.turbidity.value = 2.6;
-    u.rayleigh.value = 1.15;
-    u.mieCoefficient.value = 0.0025;
-    u.mieDirectionalG.value = 0.82;
+    u.turbidity.value = 1.85;
+    u.rayleigh.value = 0.92;
+    u.mieCoefficient.value = 0.0020;
+    u.mieDirectionalG.value = 0.80;
     u.sunPosition.value.copy(SUN_DIR).multiplyScalar(radius);
     return s;
   }, [radius]);
@@ -309,10 +309,10 @@ function AtmosphericSky({ radius }: { radius: number }) {
     const skyForEnv = new Sky();
     skyForEnv.scale.setScalar(500);
     const eu = skyForEnv.material.uniforms;
-    eu.turbidity.value = 2.6;
-    eu.rayleigh.value = 1.15;
-    eu.mieCoefficient.value = 0.0025;
-    eu.mieDirectionalG.value = 0.82;
+    eu.turbidity.value = 1.85;
+    eu.rayleigh.value = 0.92;
+    eu.mieCoefficient.value = 0.0020;
+    eu.mieDirectionalG.value = 0.80;
     eu.sunPosition.value.copy(SUN_DIR).multiplyScalar(200);
     envScene.add(skyForEnv);
 
@@ -525,22 +525,22 @@ function AmbientIslandScenery({
       const samp = terrainSampleAt(wx, wz, sx, sy, seed, false);
       if (samp.height < WATER_LEVEL + 1.8) continue;
 
-      if (samp.height < WATER_LEVEL + 9.5 && pList.length < 320) {
+      if (samp.height < WATER_LEVEL + 13.5 && pList.length < 360) {
         pList.push({
           x: wx,
           y: samp.height,
           z: wz,
-          s: 6.2 + w * 4.5,
+          s: 6.8 + w * 4.8,
           rot: w * Math.PI * 2,
         });
-      } else if (samp.height < 64 && tList.length < 1000) {
+      } else if (samp.height < 64 && tList.length < 850) {
         tList.push({
           x: wx,
           y: samp.height,
           z: wz,
-          s: 7.2 + w * 7.8,
+          s: 6.8 + w * 7.2,
           rot: w * Math.PI * 2,
-          tint: w > 0.65 ? "#14532d" : w > 0.3 ? "#166534" : "#1e5e32",
+          tint: w > 0.65 ? "#4d6b3c" : w > 0.3 ? "#5f7a44" : "#3f5f35",
         });
       } else if (samp.height >= 45 && rList.length < 240) {
         rList.push({
@@ -553,16 +553,26 @@ function AmbientIslandScenery({
       }
     }
 
-    // Coastal palms framing downtown waterfront avenues
+    // Palm-lined California beach boulevard & Santa Monica central avenue palms
     if (cityEnabled) {
-      for (let i = 0; i < 16 && pList.length < 360; i++) {
-        const z = cy - half + (i / 15) * half * 2;
+      for (let i = 0; i < 20 && pList.length < 400; i++) {
+        const z = cy - half + (i / 19) * half * 2;
         pList.push({
           x: cx - half - 42,
           y: CITY_GROUND_HEIGHT + 0.1,
           z,
-          s: 8.5,
+          s: 9.2,
           rot: (i * 1.1) % (Math.PI * 2),
+        });
+      }
+      for (let i = 0; i < 16 && pList.length < 420; i++) {
+        const z = cy - half + (i / 15) * half * 2;
+        pList.push({
+          x: cx + 28,
+          y: CITY_GROUND_HEIGHT + 0.1,
+          z,
+          s: 8.6,
+          rot: (i * 1.7) % (Math.PI * 2),
         });
       }
     }
@@ -636,14 +646,14 @@ function AmbientIslandScenery({
       <instancedMesh ref={treeRef} args={[treeGeo, undefined, 1000]} castShadow receiveShadow>
         <meshStandardMaterial roughness={0.88} />
       </instancedMesh>
-      <instancedMesh ref={palmTrunkRef} args={[palmTrunkGeo, undefined, 360]} castShadow>
-        <meshStandardMaterial color="#78563a" roughness={0.9} />
+      <instancedMesh ref={palmTrunkRef} args={[palmTrunkGeo, undefined, 420]} castShadow>
+        <meshStandardMaterial color="#8c6747" roughness={0.9} />
       </instancedMesh>
-      <instancedMesh ref={palmCrownRef} args={[palmFrondGeo, undefined, 360]} castShadow>
-        <meshStandardMaterial color="#2e7d32" roughness={0.78} side={THREE.DoubleSide} />
+      <instancedMesh ref={palmCrownRef} args={[palmFrondGeo, undefined, 420]} castShadow>
+        <meshStandardMaterial color="#4d7c3f" roughness={0.78} side={THREE.DoubleSide} />
       </instancedMesh>
       <instancedMesh ref={rockRef} args={[rockGeo, undefined, 240]} castShadow receiveShadow>
-        <meshStandardMaterial color="#5c6470" flatShading roughness={0.92} />
+        <meshStandardMaterial color="#8c7760" flatShading roughness={0.92} />
       </instancedMesh>
     </group>
   );
@@ -678,9 +688,10 @@ function MapTerrain({
       const sample = terrainSampleAt(wx, wy, sx, sy, seed, cityEnabled);
 
       posAttr.setY(i, sample.height);
-      colors[i * 3] = sample.rgb[0] / 255;
-      colors[i * 3 + 1] = sample.rgb[1] / 255;
-      colors[i * 3 + 2] = sample.rgb[2] / 255;
+      // Convert sRGB biome colors -> linear RGB so Three.js PBR doesn't blow out golden hills to white
+      colors[i * 3] = Math.pow(sample.rgb[0] / 255, 2.2);
+      colors[i * 3 + 1] = Math.pow(sample.rgb[1] / 255, 2.2);
+      colors[i * 3 + 2] = Math.pow(sample.rgb[2] / 255, 2.2);
     }
 
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
@@ -738,21 +749,21 @@ function MapTerrain({
            float fine = terrainNoise(vTerrainWorldPos.xz * 0.045) * 0.6 +
                         terrainNoise(vTerrainWorldPos.xz * 0.16) * 0.4;
            float slope = 1.0 - clamp(abs(vTerrainWorldNorm.y), 0.0, 1.0);
-           // Crisp stratified granite rock on steep mountainsides
+           // Crisp stratified California terracotta sandstone rock on steep canyons
            float cliffBlend = smoothstep(0.18, 0.42, slope);
-           float strata = 0.85 + 0.3 * sin(vTerrainWorldPos.y * 0.55 + fine * 3.0);
-           vec3 cliffColor = vec3(0.32, 0.31, 0.30) * strata;
-           diffuseColor.rgb = mix(diffuseColor.rgb * (0.86 + fine * 0.28), cliffColor, cliffBlend * 0.82);
+           float strata = 0.86 + 0.28 * sin(vTerrainWorldPos.y * 0.55 + fine * 3.0);
+           vec3 cliffColor = vec3(0.28, 0.18, 0.10) * strata;
+           diffuseColor.rgb = mix(diffuseColor.rgb * (0.88 + fine * 0.24), cliffColor, cliffBlend * 0.82);
 
-           // Fine beach sand and animated ocean shoreline surf pulse
+           // Sunlit golden California sand beach & crisp white Pacific surf
            float aboveSea = vTerrainWorldPos.y - uWaterLevel;
-           if (aboveSea > -0.6 && aboveSea < 3.4) {
-             float sandMix = (1.0 - smoothstep(1.2, 3.4, aboveSea)) * (1.0 - cliffBlend);
-             vec3 sandCol = vec3(0.76, 0.67, 0.50) * (0.88 + fine * 0.24);
-             diffuseColor.rgb = mix(diffuseColor.rgb, sandCol, sandMix * 0.65);
+           if (aboveSea > -0.6 && aboveSea < 4.2) {
+             float sandMix = (1.0 - smoothstep(1.5, 4.2, aboveSea)) * (1.0 - cliffBlend);
+             vec3 sandCol = vec3(0.68, 0.52, 0.28) * (0.90 + fine * 0.20);
+             diffuseColor.rgb = mix(diffuseColor.rgb, sandCol, sandMix * 0.74);
              float wave = 0.5 + 0.5 * sin(aboveSea * 8.0 - uTime * 2.4 + fine * 4.0);
              float foam = smoothstep(0.85, -0.35, aboveSea) * step(0.55, wave);
-             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.96, 1.0), foam * 0.55);
+             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.94, 1.0), foam * 0.65);
            }`,
         )
         .replace(
@@ -773,9 +784,9 @@ function MapTerrain({
       textureHeight: 512,
       waterNormals,
       sunDirection: SUN_DIR,
-      sunColor: 0xffe8c2,
-      waterColor: 0x032b45,
-      distortionScale: 3.6,
+      sunColor: 0xffd28a,
+      waterColor: 0x00507c,
+      distortionScale: 3.1,
       fog: true,
     });
     ocean.rotation.x = -Math.PI / 2;
@@ -1328,8 +1339,8 @@ export function WorldScene() {
         target: [cx, CITY_GROUND_HEIGHT + 34, cy - half * 0.45] as [number, number, number],
       },
       harbor: {
-        pos: [cx - half - 520, 125, cy + 320] as [number, number, number],
-        target: [cx - half * 0.1, 60, cy] as [number, number, number],
+        pos: [sx * 0.015, 68, sy * 0.41] as [number, number, number],
+        target: [sx * 0.075, 28, sy * 0.49] as [number, number, number],
       },
       island: {
         pos: [sx * 0.84, Math.min(980, sx * 0.12), sy * 0.84] as [number, number, number],
@@ -1347,7 +1358,7 @@ export function WorldScene() {
     <div className="relative h-full w-full bg-slate-950">
       <Canvas
         shadows
-        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 0.68 }}
+        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 0.60 }}
         camera={{
           position: [sx * 0.45, Math.min(480, sx * 0.08), sy * 0.72],
           fov: 45,
@@ -1356,17 +1367,17 @@ export function WorldScene() {
         }}
         dpr={[1, 2]}
       >
-        <color attach="background" args={["#3b82f6"]} />
-        <fogExp2 attach="fog" args={["#7db3e8", 0.000048]} />
+        <color attach="background" args={["#1d4ed8"]} />
+        <fogExp2 attach="fog" args={["#7db8e8", 0.000024]} />
         <AtmosphericSky radius={sx * 3.1} />
         <CloudLayers worldSize={worldSize} />
         <PostProcessingPipeline />
-        <ambientLight intensity={0.34} />
-        <hemisphereLight args={["#dbeafe", "#2d4c2b", 0.64]} />
+        <ambientLight intensity={0.32} />
+        <hemisphereLight args={["#93c5fd", "#6b5434", 0.62]} />
         <directionalLight
           position={[SUN_DIR.x * 2600 + sx * 0.4, SUN_DIR.y * 4600, SUN_DIR.z * 2600 + sy * 0.5]}
-          intensity={2.35}
-          color="#ffedd5"
+          intensity={1.95}
+          color="#fff1d6"
           castShadow
           shadow-mapSize={[2048, 2048]}
           shadow-camera-left={-sx * 0.55}

@@ -131,6 +131,28 @@ export function createNeonBillboardTexture(
   return tex;
 }
 
+export function createHillsideSignTexture(text: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, 1024, 256);
+
+  // Subtle dark shadow backing for legibility against golden hills
+  ctx.font = "900 132px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+  ctx.fillText(text, 518, 138);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(text, 512, 132);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
 export function createRoadTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;

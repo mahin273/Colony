@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { CITY_GROUND_HEIGHT, WATER_LEVEL, cityBuildingBoxes, cityZoneBounds } from "./terrain";
+import { CITY_GROUND_HEIGHT, WATER_LEVEL, cityBuildingBoxes, cityZoneBounds, terrainSurfaceY } from "./terrain";
 import { buildIslandRoadRoutes, buildRoadRibbonGeometry } from "./roadNetwork";
 import {
   createBuildingFacadeTextures,
+  createHillsideSignTexture,
   createNeonBillboardTexture,
   createRoadTexture,
 } from "./textures";
@@ -285,29 +286,178 @@ function SuspensionBridge({
         <boxGeometry args={[roadWidth * 0.85, 2.5, spanLen]} />
         <meshStandardMaterial map={roadTex} roughness={0.78} />
       </mesh>
-      {/* Main suspension cables */}
+      {/* International Orange Golden-Gate style cables & Art-Deco pylons */}
       <mesh geometry={cableGeos} castShadow>
-        <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.28} />
+        <meshStandardMaterial color="#ea580c" metalness={0.55} roughness={0.35} />
       </mesh>
-      {/* Twin steel suspension pylons with red aviation lights */}
       {pylonXs.map((px, idx) => (
         <group key={idx} position={[px, yDeck, zCenter]}>
           {[-roadWidth * 0.46, roadWidth * 0.46].map((pz, pIdx) => (
             <group key={pIdx} position={[0, 0, pz]}>
               <mesh position={[0, 48, 0]} castShadow>
-                <boxGeometry args={[5.5, 102, 5.5]} />
-                <meshStandardMaterial color="#475569" metalness={0.65} roughness={0.35} />
+                <boxGeometry args={[5.8, 102, 5.8]} />
+                <meshStandardMaterial color="#c2410c" metalness={0.45} roughness={0.4} />
               </mesh>
               <mesh position={[0, 100, 0]}>
-                <sphereGeometry args={[2.0, 8, 6]} />
+                <sphereGeometry args={[2.2, 8, 6]} />
                 <meshBasicMaterial color={[2.8, 0.35, 0.3]} toneMapped={false} />
               </mesh>
             </group>
           ))}
           <mesh position={[0, 74, 0]}>
-            <boxGeometry args={[4.2, 4.5, roadWidth * 0.94]} />
-            <meshStandardMaterial color="#475569" metalness={0.65} roughness={0.35} />
+            <boxGeometry args={[4.4, 5.0, roadWidth * 0.94]} />
+            <meshStandardMaterial color="#c2410c" metalness={0.45} roughness={0.4} />
           </mesh>
+          <mesh position={[0, 42, 0]}>
+            <boxGeometry args={[4.0, 4.0, roadWidth * 0.94]} />
+            <meshStandardMaterial color="#c2410c" metalness={0.45} roughness={0.4} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function PierFerrisWheel({ position }: { position: [number, number, number] }) {
+  const wheelRef = useRef<THREE.Group>(null);
+  useFrame(({ clock }) => {
+    if (wheelRef.current) wheelRef.current.rotation.z = clock.getElapsedTime() * 0.22;
+  });
+
+  return (
+    <group position={position}>
+      {/* A-frame pier support struts */}
+      {[-8, 8].map((zOff, i) => (
+        <group key={i} position={[0, 0, zOff]}>
+          <mesh position={[-10, 18, 0]} rotation={[0, 0, -0.45]} castShadow>
+            <boxGeometry args={[2.4, 42, 2.4]} />
+            <meshStandardMaterial color="#e2e8f0" roughness={0.45} metalness={0.3} />
+          </mesh>
+          <mesh position={[10, 18, 0]} rotation={[0, 0, 0.45]} castShadow>
+            <boxGeometry args={[2.4, 42, 2.4]} />
+            <meshStandardMaterial color="#e2e8f0" roughness={0.45} metalness={0.3} />
+          </mesh>
+        </group>
+      ))}
+      <group ref={wheelRef} position={[0, 34, 0]}>
+        <mesh>
+          <torusGeometry args={[26, 1.1, 8, 28]} />
+          <meshBasicMaterial color={[0.4, 2.2, 2.6]} toneMapped={false} />
+        </mesh>
+        <mesh>
+          <torusGeometry args={[18, 0.7, 6, 20]} />
+          <meshBasicMaterial color={[2.5, 0.8, 1.6]} toneMapped={false} />
+        </mesh>
+        {Array.from({ length: 8 }, (_, idx) => {
+          const ang = (idx / 8) * Math.PI * 2;
+          return (
+            <group key={idx} rotation={[0, 0, ang]}>
+              <mesh>
+                <boxGeometry args={[0.8, 52, 0.8]} />
+                <meshStandardMaterial color="#f8fafc" />
+              </mesh>
+              <mesh position={[0, 26, 0]}>
+                <boxGeometry args={[4.2, 4.2, 5.2]} />
+                <meshStandardMaterial color={idx % 2 === 0 ? "#fbbf24" : "#38bdf8"} roughness={0.4} />
+              </mesh>
+            </group>
+          );
+        })}
+      </group>
+    </group>
+  );
+}
+
+function HillsideLandmarkSign({
+  worldSize,
+  seed,
+  cityEnabled,
+}: {
+  worldSize: [number, number, number];
+  seed: number;
+  cityEnabled: boolean;
+}) {
+  const [sx, sy] = worldSize;
+  const { cx, cy, half } = cityZoneBounds(sx, sy);
+  const signTex = useMemo(() => createHillsideSignTexture("COLONYWOOD"), []);
+  useEffect(() => () => signTex.dispose(), [signTex]);
+
+  const sxPos = cx + 80;
+  const szPos = Math.max(sy * 0.14, cy - half - 460);
+  const syPos = terrainSurfaceY(sxPos, szPos, sx, sy, seed, true, cityEnabled);
+
+  return (
+    <group position={[sxPos, syPos, szPos]} rotation={[0, 0.15, 0]}>
+      {[-110, -55, 0, 55, 110].map((px, i) => (
+        <mesh key={i} position={[px, 24, -4]} castShadow>
+          <boxGeometry args={[3.2, 52, 3.2]} />
+          <meshStandardMaterial color="#475569" metalness={0.6} roughness={0.5} />
+        </mesh>
+      ))}
+      <mesh position={[0, 38, 0]} castShadow>
+        <planeGeometry args={[280, 72]} />
+        <meshBasicMaterial map={signTex} transparent alphaTest={0.35} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  );
+}
+
+function CaliforniaWindFarm({
+  worldSize,
+  seed,
+  cityEnabled,
+}: {
+  worldSize: [number, number, number];
+  seed: number;
+  cityEnabled: boolean;
+}) {
+  const [sx, sy] = worldSize;
+  const rotorRefs = useRef<(THREE.Group | null)[]>([]);
+  const turbines = useMemo(() => {
+    const pts: [number, number, number][] = [];
+    for (let i = 0; i < 7; i++) {
+      const x = sx * (0.68 + (i % 4) * 0.055);
+      const z = sy * (0.66 + Math.floor(i / 4) * 0.075);
+      const y = terrainSurfaceY(x, z, sx, sy, seed, true, cityEnabled);
+      if (y > WATER_LEVEL + 4) pts.push([x, y, z]);
+    }
+    return pts;
+  }, [sx, sy, seed, cityEnabled]);
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    rotorRefs.current.forEach((r, idx) => {
+      if (r) r.rotation.z = t * (1.25 + (idx % 3) * 0.25) + idx;
+    });
+  });
+
+  return (
+    <group>
+      {turbines.map(([x, y, z], i) => (
+        <group key={i} position={[x, y, z]} rotation={[0, -0.55, 0]}>
+          <mesh position={[0, 38, 0]} castShadow>
+            <cylinderGeometry args={[1.4, 2.8, 76, 8]} />
+            <meshStandardMaterial color="#f8fafc" roughness={0.35} />
+          </mesh>
+          <mesh position={[0, 76, 2]}>
+            <boxGeometry args={[4, 4, 8]} />
+            <meshStandardMaterial color="#e2e8f0" roughness={0.4} />
+          </mesh>
+          <group
+            ref={(el) => {
+              rotorRefs.current[i] = el;
+            }}
+            position={[0, 76, 6.2]}
+          >
+            {[0, 1, 2].map((bIdx) => (
+              <group key={bIdx} rotation={[0, 0, (bIdx * Math.PI * 2) / 3]}>
+                <mesh position={[0, 19, 0]} castShadow>
+                  <boxGeometry args={[2.2, 38, 0.7]} />
+                  <meshStandardMaterial color="#f8fafc" roughness={0.3} />
+                </mesh>
+              </group>
+            ))}
+          </group>
         </group>
       ))}
     </group>
@@ -335,10 +485,10 @@ export function CityAndOceanProps({
   );
   const billboards = useMemo(
     () => [
-      createNeonBillboardTexture("BAYSIDE", "PACIFIC COAST PLAZA", "#38bdf8"),
-      createNeonBillboardTexture("SOLARIS", "CLEAN ENERGY CORP", "#fbbf24"),
-      createNeonBillboardTexture("ORBIT", "METROPOLIS TELECOM", "#f472b6"),
-      createNeonBillboardTexture("VENTURA", "DOWNTOWN FINANCIAL", "#34d399"),
+      createNeonBillboardTexture("SANTA MONICA", "PACIFIC COAST PIER", "#38bdf8"),
+      createNeonBillboardTexture("SUNSET BLVD", "GOLDEN STATE PLAZA", "#fbbf24"),
+      createNeonBillboardTexture("BAYSIDE", "MALIBU BEACH RESORT", "#f472b6"),
+      createNeonBillboardTexture("SIERRA", "CALIFORNIA TECH PARK", "#34d399"),
     ],
     [],
   );
@@ -617,7 +767,8 @@ export function CityAndOceanProps({
 
   const plazaX = cx - half + 1.5 * cell;
   const plazaZ = cy - half + 1.5 * cell;
-  const pierX = cx - half - 180;
+  const pierX = sx * 0.065;
+  const pierZ = sy * 0.48;
 
   return (
     <group>
@@ -632,8 +783,8 @@ export function CityAndOceanProps({
             <meshStandardMaterial color="#334155" roughness={0.88} metalness={0.05} />
           </mesh>
 
-          {/* Coastal harbor boardwalk pier & docked yachts + beach parasols */}
-          <group position={[pierX, WATER_LEVEL + 2.4, cy]}>
+          {/* Santa Monica Pacific Pier & Rotating Ferris Wheel extending over open western ocean */}
+          <group position={[pierX, WATER_LEVEL + 2.6, pierZ]}>
             <mesh receiveShadow castShadow>
               <boxGeometry args={[280, 2.6, 46]} />
               <meshStandardMaterial color="#78563a" roughness={0.86} />
@@ -649,6 +800,7 @@ export function CityAndOceanProps({
                 <meshStandardMaterial color={idx % 2 === 0 ? "#ef4444" : "#38bdf8"} roughness={0.7} />
               </mesh>
             ))}
+            <PierFerrisWheel position={[-95, 1.4, -10]} />
             {[-75, 45].map((px, idx) => (
               <mesh
                 key={`my-${idx}`}
@@ -663,7 +815,11 @@ export function CityAndOceanProps({
             ))}
           </group>
 
-          {/* Full-island arterial highway loop, expressway, & concrete viaduct piers */}
+          {/* Iconic Hillside COLONYWOOD Sign & Palm Springs Wind Farm */}
+          <HillsideLandmarkSign worldSize={worldSize} seed={seed} cityEnabled={showCity} />
+          <CaliforniaWindFarm worldSize={worldSize} seed={seed} cityEnabled={showCity} />
+
+          {/* Golden Gate International Orange Suspension Bridge */}
           <SuspensionBridge
             startX={cx + half}
             yDeck={CITY_GROUND_HEIGHT + 0.5}
