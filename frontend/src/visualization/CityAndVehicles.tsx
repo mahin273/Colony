@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { CITY_GROUND_HEIGHT, WATER_LEVEL, cityBuildingBoxes, cityZoneBounds, terrainSurfaceY } from "./terrain";
+import { CITY_GROUND_HEIGHT, WATER_LEVEL, cityBuildingBoxes, cityZoneBounds } from "./terrain";
+import { buildIslandRoadRoutes, buildRoadRibbonGeometry } from "./roadNetwork";
 import {
   createBuildingFacadeTextures,
   createNeonBillboardTexture,
@@ -425,32 +426,43 @@ export function CityAndOceanProps({
     return segs;
   }, [cx, cy, half, cell, roadWidth]);
 
-  // Countryside highway connecting east from the Suspension Bridge
+  // Full-island curved highway network + concrete viaduct bridge piers
   const bridgeLen = 460;
-  const highwayPillars = useMemo(() => {
-    const segs: { x: number; y: number; z: number; rotY: number; tilt: number; len: number }[] = [];
-    const steps = 8;
-    const stepLen = 95;
-    let prevX = cx + half + bridgeLen;
-    let prevY = CITY_GROUND_HEIGHT + 0.2;
-    for (let s = 1; s <= steps; s++) {
-      const nx = prevX + stepLen;
-      const ny = Math.max(WATER_LEVEL + 4.5, terrainSurfaceY(nx, cy, sx, sy, seed, true) + 0.7);
-      const dy = ny - prevY;
-      const dist = Math.hypot(stepLen, dy);
-      segs.push({
-        x: (prevX + nx) * 0.5,
-        y: (prevY + ny) * 0.5,
-        z: cy,
-        rotY: Math.PI / 2,
-        tilt: -Math.atan2(dy, stepLen),
-        len: dist + 2,
-      });
-      prevX = nx;
-      prevY = ny;
+  const { islandRoutes, islandRoadsGeo, allPiers } = useMemo(() => {
+    const routes = buildIslandRoadRoutes(worldSize, seed, showCity, bridgeLen);
+    const ribbons = routes.map((r) => buildRoadRibbonGeometry(r));
+    const merged = mergeGeometries(ribbons, false)!;
+    for (const r of ribbons) r.dispose();
+    const piers = routes.flatMap((r) => r.piers);
+    return { islandRoutes: routes, islandRoadsGeo: merged, allPiers: piers };
+  }, [worldSize, seed, showCity]);
+
+  const highwayPierRef = useRef<THREE.InstancedMesh>(null);
+  const highwayPierGeo = useMemo(() => new THREE.CylinderGeometry(2.8, 3.6, 1.0, 8), []);
+
+  useEffect(() => {
+    return () => {
+      islandRoadsGeo.dispose();
+      highwayPierGeo.dispose();
+    };
+  }, [islandRoadsGeo, highwayPierGeo]);
+
+  useEffect(() => {
+    const mesh = highwayPierRef.current;
+    if (!mesh) return;
+    const dummy = new THREE.Object3D();
+    const count = Math.min(allPiers.length, 400);
+    mesh.count = count;
+    for (let i = 0; i < count; i++) {
+      const p = allPiers[i];
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, p.height, 1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
     }
-    return segs;
-  }, [cx, cy, half, sx, sy, seed]);
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [allPiers]);
 
   const lampPoleRef = useRef<THREE.InstancedMesh>(null);
   const lampBulbRef = useRef<THREE.InstancedMesh>(null);
@@ -491,8 +503,11 @@ export function CityAndOceanProps({
   const boatRef = useRef<THREE.InstancedMesh>(null);
   const carDummy = useMemo(() => new THREE.Object3D(), []);
   const carColor = useMemo(() => new THREE.Color(), []);
+  const tmpPt = useMemo(() => new THREE.Vector3(), []);
+  const tmpTang = useMemo(() => new THREE.Vector3(), []);
 
-  const CAR_COUNT = 48;
+  const CAR_COUNT = 92;
+  const CITY_CAR_COUNT = 44;
   const BOAT_COUNT = 14;
 
   useEffect(() => {
@@ -509,47 +524,71 @@ export function CityAndOceanProps({
     if (!showVehicles) return;
     const t = clock.getElapsedTime();
 
-    if (showCity && carBodyRef.current && carCabRef.current && carHeadRef.current && carTailRef.current) {
+    if (carBodyRef.current && carCabRef.current && carHeadRef.current && carTailRef.current) {
       const minX = cx - half;
       const maxX = cx + half;
       const minY = cy - half;
-      const maxY = cy + half;
       const span = half * 2;
       const laneOffset = roadWidth * 0.22;
 
+      let activeCars = 0;
       for (let i = 0; i < CAR_COUNT; i++) {
-        const roadIdx = i % (blocks + 1);
-        const horiz = i % 2 === 0;
-        const dir = i % 4 < 2 ? 1 : -1;
-        const speed = 42 + (i % 5) * 12;
-        const prog = (((t * speed + i * 167) % span) + span) % span;
+        if (i < CITY_CAR_COUNT) {
+          if (!showCity) continue;
+          const roadIdx = i % (blocks + 1);
+          const horiz = i % 2 === 0;
+          const dir = i % 4 < 2 ? 1 : -1;
+          const speed = 42 + (i % 5) * 12;
+          const prog = (((t * speed + i * 167) % span) + span) % span;
 
-        let x: number;
-        let z: number;
-        let yaw: number;
-        if (horiz) {
-          z = minY + roadIdx * cell + dir * laneOffset;
-          x = dir > 0 ? minX + prog : maxX - prog;
-          yaw = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+          let x: number;
+          let z: number;
+          let yaw: number;
+          if (horiz) {
+            z = minY + roadIdx * cell + dir * laneOffset;
+            x = dir > 0 ? minX + prog : maxX - prog;
+            yaw = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+          } else {
+            x = minX + roadIdx * cell - dir * laneOffset;
+            z = dir > 0 ? minY + prog : minY + span - prog;
+            yaw = dir > 0 ? 0 : Math.PI;
+          }
+          carDummy.position.set(x, CITY_GROUND_HEIGHT + 0.35, z);
+          carDummy.rotation.set(0, yaw, 0);
         } else {
-          x = minX + roadIdx * cell - dir * laneOffset;
-          z = dir > 0 ? minY + prog : maxY - prog;
-          yaw = dir > 0 ? 0 : Math.PI;
+          const hwIdx = i - CITY_CAR_COUNT;
+          const route = islandRoutes[hwIdx % islandRoutes.length];
+          const dir = hwIdx % 2 === 0 ? 1 : -1;
+          const speed = 78 + (hwIdx % 6) * 14;
+          const rawU = ((t * speed) / Math.max(1, route.length) + hwIdx * 0.137) % 1;
+          const u = dir > 0 ? rawU : 1 - rawU;
+          route.curve.getPointAt(u, tmpPt);
+          route.curve.getTangentAt(u, tmpTang);
+          if (dir < 0) tmpTang.negate();
+
+          const hLen = Math.max(1e-5, Math.hypot(tmpTang.x, tmpTang.z));
+          const rightX = -tmpTang.z / hLen;
+          const rightZ = tmpTang.x / hLen;
+          const hwLane = route.width * 0.22;
+
+          carDummy.position.set(tmpPt.x + rightX * hwLane, tmpPt.y + 0.25, tmpPt.z + rightZ * hwLane);
+          const yaw = Math.atan2(tmpTang.x, tmpTang.z);
+          const pitch = -Math.asin(Math.max(-0.45, Math.min(0.45, tmpTang.y)));
+          carDummy.rotation.set(pitch, yaw, 0, "YXZ");
         }
 
-        carDummy.position.set(x, CITY_GROUND_HEIGHT + 0.35, z);
-        carDummy.rotation.set(0, yaw, 0);
         carDummy.scale.setScalar(4.4);
         carDummy.updateMatrix();
-        carBodyRef.current.setMatrixAt(i, carDummy.matrix);
-        carCabRef.current.setMatrixAt(i, carDummy.matrix);
-        carHeadRef.current.setMatrixAt(i, carDummy.matrix);
-        carTailRef.current.setMatrixAt(i, carDummy.matrix);
+        carBodyRef.current.setMatrixAt(activeCars, carDummy.matrix);
+        carCabRef.current.setMatrixAt(activeCars, carDummy.matrix);
+        carHeadRef.current.setMatrixAt(activeCars, carDummy.matrix);
+        carTailRef.current.setMatrixAt(activeCars, carDummy.matrix);
+        activeCars++;
       }
-      carBodyRef.current.count = CAR_COUNT;
-      carCabRef.current.count = CAR_COUNT;
-      carHeadRef.current.count = CAR_COUNT;
-      carTailRef.current.count = CAR_COUNT;
+      carBodyRef.current.count = activeCars;
+      carCabRef.current.count = activeCars;
+      carHeadRef.current.count = activeCars;
+      carTailRef.current.count = activeCars;
       carBodyRef.current.instanceMatrix.needsUpdate = true;
       carCabRef.current.instanceMatrix.needsUpdate = true;
       carHeadRef.current.instanceMatrix.needsUpdate = true;
@@ -624,7 +663,7 @@ export function CityAndOceanProps({
             ))}
           </group>
 
-          {/* Sweeping East Coast Suspension Bridge + Countryside Highway */}
+          {/* Full-island arterial highway loop, expressway, & concrete viaduct piers */}
           <SuspensionBridge
             startX={cx + half}
             yDeck={CITY_GROUND_HEIGHT + 0.5}
@@ -633,14 +672,19 @@ export function CityAndOceanProps({
             roadWidth={roadWidth}
             roadTex={roadTex}
           />
-          {highwayPillars.map((seg, i) => (
-            <group key={`hw-${i}`} position={[seg.x, seg.y, seg.z]} rotation={[0, seg.rotY, 0]}>
-              <mesh rotation={[seg.tilt, 0, 0]} receiveShadow>
-                <boxGeometry args={[roadWidth * 0.72, 1.0, seg.len]} />
-                <meshStandardMaterial map={roadTex} roughness={0.78} />
-              </mesh>
-            </group>
-          ))}
+        </>
+      )}
+
+      {/* Island-wide paved highway beltway & mountain expressways across the whole map */}
+      <mesh geometry={islandRoadsGeo} receiveShadow castShadow>
+        <meshStandardMaterial map={roadTex} roughness={0.78} metalness={0.05} />
+      </mesh>
+      <instancedMesh ref={highwayPierRef} args={[highwayPierGeo, undefined, 400]} castShadow receiveShadow>
+        <meshStandardMaterial color="#475569" roughness={0.85} metalness={0.15} />
+      </instancedMesh>
+
+      {showCity && (
+        <>
 
           {/* Paved avenues */}
           {avenues.map((av, idx) => (
@@ -868,7 +912,7 @@ export function CityAndOceanProps({
         </>
       )}
 
-      {showVehicles && showCity && (
+      {showVehicles && (
         <group>
           <instancedMesh ref={carBodyRef} args={[carBodyGeo, undefined, CAR_COUNT]} castShadow>
             <meshPhysicalMaterial roughness={0.14} metalness={0.85} clearcoat={1.0} />
@@ -882,22 +926,26 @@ export function CityAndOceanProps({
           <instancedMesh ref={carTailRef} args={[carTailGeo, undefined, CAR_COUNT]}>
             <meshBasicMaterial color={[2.8, 0.35, 0.25]} toneMapped={false} />
           </instancedMesh>
-          <PatrolHelicopter
-            cx={cx}
-            cy={cy}
-            radius={half * 0.85}
-            altitude={CITY_GROUND_HEIGHT + 245}
-            phaseOffset={0.4}
-            speed={0.22}
-          />
-          <PatrolHelicopter
-            cx={cx - half * 0.25}
-            cy={cy + half * 0.2}
-            radius={half * 1.1}
-            altitude={CITY_GROUND_HEIGHT + 290}
-            phaseOffset={3.1}
-            speed={-0.16}
-          />
+          {showCity && (
+            <>
+              <PatrolHelicopter
+                cx={cx}
+                cy={cy}
+                radius={half * 0.85}
+                altitude={CITY_GROUND_HEIGHT + 245}
+                phaseOffset={0.4}
+                speed={0.22}
+              />
+              <PatrolHelicopter
+                cx={cx - half * 0.25}
+                cy={cy + half * 0.2}
+                radius={half * 1.1}
+                altitude={CITY_GROUND_HEIGHT + 290}
+                phaseOffset={3.1}
+                speed={-0.16}
+              />
+            </>
+          )}
         </group>
       )}
 

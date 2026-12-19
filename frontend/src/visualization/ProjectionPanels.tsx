@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useSimulationStore } from "../stores/simulationStore";
 import type { WorldAgent, WorldResource } from "../types/simulation";
 import { terrainSampleAt, cityBuildingBoxes, cityZoneBounds } from "./terrain";
+import { buildIslandRoadRoutes } from "./roadNetwork";
 
 interface ProjectionCanvasProps {
   title: string;
@@ -83,6 +84,25 @@ function ProjectionCanvas({
             ((b.hd * 2) / sy) * h,
           );
         }
+      }
+
+      // Draw full island-wide highway routes across the entire map on GPS minimap
+      const routes = buildIslandRoadRoutes(worldSize, seed, Boolean(showCity));
+      for (const rt of routes) {
+        ctx.beginPath();
+        rt.points.forEach((pt, idx) => {
+          const mx = (pt.x / sx) * w;
+          const my = (pt.z / sy) * h;
+          if (idx === 0) ctx.moveTo(mx, my);
+          else ctx.lineTo(mx, my);
+        });
+        if (rt.closed) ctx.closePath();
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
       }
     } else {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
