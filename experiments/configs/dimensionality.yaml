@@ -1,0 +1,12 @@
+name: dimensionality_2d_matched
+seed: 12345
+obs_version: obs_v1
+world:
+  dimensions: 2
+  size: [1000.0, 1000.0]
+  perception_radius: 76.9
+population:
+  initial: 80
+  max: 160
+social:
+  interaction_radius: 57.7

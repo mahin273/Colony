@@ -1,0 +1,16 @@
+name: group_formation_phase_sweep
+seed: 2026
+world:
+  dimensions: 3
+  size: [700.0, 700.0, 210.0]
+  perception_radius: 120.0
+population:
+  initial: 60
+  max: 120
+social:
+  group_formation: true
+  membership_policy: open
+  membership_cost: 0.03
+environment:
+  scarcity_level: 0.85
+  events_enabled: false
