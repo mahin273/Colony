@@ -134,31 +134,6 @@ def get_simulation_state(
     return sim.engine.snapshot(sim_id=sim.id, status=sim.status)
 
 
-@router.get("/api/simulations/{sim_id}/agents")
-def list_simulation_agents(
-    sim_id: str,
-    limit: int = 200,
-    manager: SimulationManager = Depends(get_manager),
-) -> list[dict[str, Any]]:
-    import numpy as np
-
-    sim = _get_or_404(manager, sim_id)
-    alive_slots = np.flatnonzero(sim.engine.agents.alive)[: max(1, limit)]
-    return [
-        {
-            "id": int(sim.engine.agents.id[s]),
-            "energy": round(float(sim.engine.agents.energy[s]), 2),
-            "age": int(sim.engine.agents.age[s]),
-            "generation": int(sim.engine.agents.generation[s]),
-            "group_id": int(sim.engine.agents.group_id[s]),
-            "lineage_id": int(sim.engine.agents.root_lineage_id[s]),
-            "contribution_ema": round(float(sim.engine.agents.contribution_ema[s]), 4),
-            "current_action": int(sim.engine.agents.current_action[s]),
-        }
-        for s in alive_slots.tolist()
-    ]
-
-
 @router.post("/api/simulations/{sim_id}/interventions")
 async def apply_simulation_intervention(
     sim_id: str,
@@ -215,80 +190,6 @@ def replay_simulation_endpoint(
         "state_hash": engine.state_hash(),
         "snapshot": engine.snapshot(sim_id=sim.id, status=sim.status),
     }
-
-
-@router.get("/api/simulations/{sim_id}/agents/{agent_id}")
-def get_simulation_agent(
-    sim_id: str,
-    agent_id: int,
-    manager: SimulationManager = Depends(get_manager),
-) -> dict[str, Any]:
-    sim = _get_or_404(manager, sim_id)
-    detail = sim.engine.agent_full_detail(agent_id)
-    if detail is None:
-        raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found")
-    return detail
-
-
-@router.get("/api/simulations/{sim_id}/agents/{agent_id}/neural")
-def get_agent_neural(
-    sim_id: str,
-    agent_id: int,
-    manager: SimulationManager = Depends(get_manager),
-) -> dict[str, Any]:
-    sim = _get_or_404(manager, sim_id)
-    detail = sim.engine.agent_neural_detail(agent_id)
-    if detail is None:
-        raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found")
-    return detail
-
-
-@router.get("/api/simulations/{sim_id}/agents/{agent_id}/decision")
-def get_agent_decision(
-    sim_id: str,
-    agent_id: int,
-    manager: SimulationManager = Depends(get_manager),
-) -> dict[str, Any]:
-    sim = _get_or_404(manager, sim_id)
-    detail = sim.engine.agent_decision_detail(agent_id)
-    if detail is None:
-        raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found")
-    return detail
-
-
-@router.get("/api/simulations/{sim_id}/groups")
-def list_simulation_groups(
-    sim_id: str,
-    manager: SimulationManager = Depends(get_manager),
-) -> list[dict[str, Any]]:
-    sim = _get_or_404(manager, sim_id)
-    theta = sim.engine.config.social.theta_expel
-    return [
-        grp.to_dict(sim.engine.agents, theta)
-        for grp in sim.engine.group_manager.groups.values()
-    ]
-
-
-@router.get("/api/simulations/{sim_id}/groups/{group_id}")
-def get_simulation_group(
-    sim_id: str,
-    group_id: int,
-    manager: SimulationManager = Depends(get_manager),
-) -> dict[str, Any]:
-    sim = _get_or_404(manager, sim_id)
-    grp = sim.engine.group_manager.groups.get(group_id)
-    if grp is None:
-        raise HTTPException(status_code=404, detail=f"Group {group_id} not found")
-    data = grp.to_dict(sim.engine.agents, sim.engine.config.social.theta_expel)
-    data["member_contributions"] = [
-        {
-            "agent_id": int(sim.engine.agents.id[s]),
-            "energy": round(float(sim.engine.agents.energy[s]), 2),
-            "contribution_ema": round(float(sim.engine.agents.contribution_ema[s]), 4),
-        }
-        for s in grp.member_slots
-    ]
-    return data
 
 
 @router.get("/api/simulations/{sim_id}/social-graph")

@@ -7,7 +7,9 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.agents import router as agents_router
 from app.api.experiments import router as experiments_router
+from app.api.groups import router as groups_router
 from app.api.simulations import router as simulations_router
 from app.simulation.manager import SimulationManager
 from app.storage.database import SimulationDatabase
@@ -47,6 +49,8 @@ def create_app() -> FastAPI:
     )
     app.include_router(experiments_router)
     app.include_router(simulations_router)
+    app.include_router(agents_router)
+    app.include_router(groups_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:
