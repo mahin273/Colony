@@ -83,15 +83,16 @@ export function ControlBar({
           <select
             value={mapSize}
             onChange={(e) => {
-              const nextSize = Number(e.target.value) as 3200 | 6000 | 9600;
+              const nextSize = Number(e.target.value);
               setMapSize(nextSize);
               void initSimulation(seed, nextSize);
             }}
             className="rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
           >
-            <option value={3200}>3.2km City</option>
-            <option value={6000}>6.0km Open World</option>
-            <option value={9600}>9.6km Mega Continent</option>
+            <option value={3200}>10 km² City (3.2km)</option>
+            <option value={6000}>36 km² Bay Area (6.0km)</option>
+            <option value={8944}>80 km² Open World (8.94km)</option>
+            <option value={12000}>144 km² Mega Continent (12km)</option>
           </select>
         </label>
         <label className="flex items-center gap-1.5 text-xs text-slate-400">

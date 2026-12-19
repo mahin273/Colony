@@ -25,7 +25,7 @@ interface SimulationStore {
   error: string | null;
   seed: number;
   speedMultiplier: number;
-  mapSize: 3200 | 6000 | 9600;
+  mapSize: number;
   dimensions: 2 | 3;
   worldSize: [number, number, number];
   agents: WorldAgent[];
@@ -50,14 +50,14 @@ interface SimulationStore {
   ws: WebSocket | null;
 
   setSeed: (seed: number) => void;
-  setMapSize: (size: 3200 | 6000 | 9600) => void;
+  setMapSize: (size: number) => void;
   setZSliceHeight: (z: number) => void;
   setColorMode: (mode: AgentColorMode) => void;
   setFollowAgent: (follow: boolean) => void;
   selectAgent: (agentId: number | null) => void;
   selectGroup: (groupId: number | null) => void;
   toggleLayer: (key: keyof LayerVisibility) => void;
-  initSimulation: (seed?: number, overrideMapSize?: 3200 | 6000 | 9600) => Promise<void>;
+  initSimulation: (seed?: number, overrideMapSize?: number) => Promise<void>;
   start: () => Promise<void>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
@@ -220,9 +220,9 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   error: null,
   seed: 12345,
   speedMultiplier: 1.0,
-  mapSize: 6000,
+  mapSize: 8944,
   dimensions: 3,
-  worldSize: [6000, 6000, 300],
+  worldSize: [8944, 8944, 300],
   agents: [],
   resources: [],
   groups: [],
@@ -303,7 +303,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
           perception_radius: Math.round(145 + 18 * (scale - 1)),
         },
         population: {
-          initial: 160,
+          initial: mapSize >= 8000 ? 200 : 160,
           max: 500,
         },
         social: {

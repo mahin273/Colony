@@ -506,9 +506,9 @@ export function CityAndOceanProps({
   const tmpPt = useMemo(() => new THREE.Vector3(), []);
   const tmpTang = useMemo(() => new THREE.Vector3(), []);
 
-  const CAR_COUNT = 92;
+  const CAR_COUNT = 128;
   const CITY_CAR_COUNT = 44;
-  const BOAT_COUNT = 14;
+  const BOAT_COUNT = 16;
 
   useEffect(() => {
     const mesh = carBodyRef.current;

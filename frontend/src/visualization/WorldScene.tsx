@@ -509,7 +509,7 @@ function AmbientIslandScenery({
     const pList: { x: number; y: number; z: number; s: number; rot: number }[] = [];
     const rList: { x: number; y: number; z: number; s: number; rot: number }[] = [];
 
-    for (let i = 0; i < 1900; i++) {
+    for (let i = 0; i < 2800; i++) {
       const h1 = Math.sin(i * 12.9898 + seed * 0.17) * 43758.5453;
       const h2 = Math.sin(i * 78.233 + seed * 0.31) * 29713.1927;
       const h3 = Math.sin(i * 45.164 + seed * 0.53) * 19417.3711;
@@ -525,7 +525,7 @@ function AmbientIslandScenery({
       const samp = terrainSampleAt(wx, wz, sx, sy, seed, false);
       if (samp.height < WATER_LEVEL + 1.8) continue;
 
-      if (samp.height < WATER_LEVEL + 9.5 && pList.length < 220) {
+      if (samp.height < WATER_LEVEL + 9.5 && pList.length < 320) {
         pList.push({
           x: wx,
           y: samp.height,
@@ -533,16 +533,16 @@ function AmbientIslandScenery({
           s: 6.2 + w * 4.5,
           rot: w * Math.PI * 2,
         });
-      } else if (samp.height < 64 && tList.length < 620) {
+      } else if (samp.height < 64 && tList.length < 1000) {
         tList.push({
           x: wx,
           y: samp.height,
           z: wz,
-          s: 6.8 + w * 7.2,
+          s: 7.2 + w * 7.8,
           rot: w * Math.PI * 2,
           tint: w > 0.65 ? "#14532d" : w > 0.3 ? "#166534" : "#1e5e32",
         });
-      } else if (samp.height >= 45 && rList.length < 180) {
+      } else if (samp.height >= 45 && rList.length < 240) {
         rList.push({
           x: wx,
           y: samp.height - 0.5,
@@ -555,7 +555,7 @@ function AmbientIslandScenery({
 
     // Coastal palms framing downtown waterfront avenues
     if (cityEnabled) {
-      for (let i = 0; i < 16 && pList.length < 260; i++) {
+      for (let i = 0; i < 16 && pList.length < 360; i++) {
         const z = cy - half + (i / 15) * half * 2;
         pList.push({
           x: cx - half - 42,
@@ -633,16 +633,16 @@ function AmbientIslandScenery({
 
   return (
     <group>
-      <instancedMesh ref={treeRef} args={[treeGeo, undefined, 620]} castShadow receiveShadow>
+      <instancedMesh ref={treeRef} args={[treeGeo, undefined, 1000]} castShadow receiveShadow>
         <meshStandardMaterial roughness={0.88} />
       </instancedMesh>
-      <instancedMesh ref={palmTrunkRef} args={[palmTrunkGeo, undefined, 260]} castShadow>
+      <instancedMesh ref={palmTrunkRef} args={[palmTrunkGeo, undefined, 360]} castShadow>
         <meshStandardMaterial color="#78563a" roughness={0.9} />
       </instancedMesh>
-      <instancedMesh ref={palmCrownRef} args={[palmFrondGeo, undefined, 260]} castShadow>
+      <instancedMesh ref={palmCrownRef} args={[palmFrondGeo, undefined, 360]} castShadow>
         <meshStandardMaterial color="#2e7d32" roughness={0.78} side={THREE.DoubleSide} />
       </instancedMesh>
-      <instancedMesh ref={rockRef} args={[rockGeo, undefined, 180]} castShadow receiveShadow>
+      <instancedMesh ref={rockRef} args={[rockGeo, undefined, 240]} castShadow receiveShadow>
         <meshStandardMaterial color="#5c6470" flatShading roughness={0.92} />
       </instancedMesh>
     </group>
@@ -663,7 +663,7 @@ function MapTerrain({
   const timeUniform = useMemo(() => ({ value: 0 }), []);
 
   const { terrainGeo, terrainMat, oceanWater } = useMemo(() => {
-    const seg = 192;
+    const seg = 208;
     const geo = new THREE.PlaneGeometry(sx, sy, seg, seg);
     geo.rotateX(-Math.PI / 2);
 
@@ -1332,8 +1332,8 @@ export function WorldScene() {
         target: [cx - half * 0.1, 60, cy] as [number, number, number],
       },
       island: {
-        pos: [sx * 0.85, Math.min(720, sx * 0.18), sy * 0.85] as [number, number, number],
-        target: [sx * 0.42, 45, sy * 0.48] as [number, number, number],
+        pos: [sx * 0.84, Math.min(980, sx * 0.12), sy * 0.84] as [number, number, number],
+        target: [sx * 0.44, 48, sy * 0.48] as [number, number, number],
       },
     };
   }, [sx, sy, cx, cy, half]);
@@ -1349,22 +1349,22 @@ export function WorldScene() {
         shadows
         gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 0.68 }}
         camera={{
-          position: [sx * 0.45, Math.min(460, sx * 0.10), sy * 0.72],
+          position: [sx * 0.45, Math.min(480, sx * 0.08), sy * 0.72],
           fov: 45,
           near: 2,
-          far: 28000,
+          far: 45000,
         }}
         dpr={[1, 2]}
       >
         <color attach="background" args={["#3b82f6"]} />
-        <fogExp2 attach="fog" args={["#7db3e8", 0.000072]} />
+        <fogExp2 attach="fog" args={["#7db3e8", 0.000048]} />
         <AtmosphericSky radius={sx * 3.1} />
         <CloudLayers worldSize={worldSize} />
         <PostProcessingPipeline />
         <ambientLight intensity={0.34} />
         <hemisphereLight args={["#dbeafe", "#2d4c2b", 0.64]} />
         <directionalLight
-          position={[SUN_DIR.x * 2200 + sx * 0.4, SUN_DIR.y * 4200, SUN_DIR.z * 2200 + sy * 0.5]}
+          position={[SUN_DIR.x * 2600 + sx * 0.4, SUN_DIR.y * 4600, SUN_DIR.z * 2600 + sy * 0.5]}
           intensity={2.35}
           color="#ffedd5"
           castShadow
@@ -1374,7 +1374,7 @@ export function WorldScene() {
           shadow-camera-top={sy * 0.55}
           shadow-camera-bottom={-sy * 0.55}
           shadow-camera-near={100}
-          shadow-camera-far={9000}
+          shadow-camera-far={16000}
           shadow-bias={-0.0004}
         />
 
