@@ -162,20 +162,18 @@ def batched_forward(
             f"Expected flat_weights shape {(n_agents, expected_params)}, got {flat_weights.shape}"
         )
 
-    h = np.asarray(inputs, dtype=np.float64)
+    h = np.asarray(inputs, dtype=flat_weights.dtype)
     offset = 0
     for idx, act_name in enumerate(activations):
         in_dim = layer_sizes[idx]
         out_dim = layer_sizes[idx + 1]
         w_size = in_dim * out_dim
-        w = flat_weights[:, offset : offset + w_size].reshape(n_agents, in_dim, out_dim).astype(
-            np.float64, copy=False
-        )
+        w = flat_weights[:, offset : offset + w_size].reshape(n_agents, in_dim, out_dim)
         offset += w_size
-        b = flat_weights[:, offset : offset + out_dim].astype(np.float64, copy=False)
+        b = flat_weights[:, offset : offset + out_dim]
         offset += out_dim
 
         preact = np.einsum("ni,nio->no", h, w) + b
         h = get_activation(act_name).forward(preact)
 
-    return h
+    return h.astype(np.float64, copy=False)

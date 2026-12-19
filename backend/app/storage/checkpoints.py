@@ -66,6 +66,7 @@ def save_checkpoint(engine: "SimulationEngine", path: str | Path) -> Path:
             str(node_idx): {str(pid): val for pid, val in pmap.items()}
             for node_idx, pmap in engine.heavy_tracker.party_effort.items()
         },
+        "alliances": [list(pair) for pair in sorted(engine.group_manager.alliances)],
         "rng_states": {
             "world": engine.rng.world.bit_generator.state,
             "events": engine.rng.events.bit_generator.state,
@@ -100,6 +101,11 @@ def save_checkpoint(engine: "SimulationEngine", path: str | Path) -> Path:
         agent_current_action=engine.agents.current_action,
         agent_last_reward=engine.agents.last_reward,
         agent_contribution_ema=engine.agents.contribution_ema,
+        agent_comm_signals=engine.agents.comm_signals,
+        agent_comm_gate=engine.agents.comm_gate,
+        agent_recurrent_state=engine.agents.recurrent_state,
+        hazard_positions=engine.hazards.positions,
+        hazard_velocities=engine.hazards.velocities,
         mem_food=engine.memory.food,
         mem_danger=engine.memory.danger,
         mem_relationships=engine.memory.relationships,
@@ -170,6 +176,16 @@ def load_checkpoint(path: str | Path) -> "SimulationEngine":
         engine.agents.current_action[:] = data["agent_current_action"]
         engine.agents.last_reward[:] = data["agent_last_reward"]
         engine.agents.contribution_ema[:] = data["agent_contribution_ema"]
+        if "agent_comm_signals" in data:
+            engine.agents.comm_signals[:] = data["agent_comm_signals"]
+        if "agent_comm_gate" in data:
+            engine.agents.comm_gate[:] = data["agent_comm_gate"]
+        if "agent_recurrent_state" in data:
+            engine.agents.recurrent_state[:] = data["agent_recurrent_state"]
+        if "hazard_positions" in data and engine.hazards.count > 0:
+            engine.hazards.positions[:] = data["hazard_positions"]
+        if "hazard_velocities" in data and engine.hazards.count > 0:
+            engine.hazards.velocities[:] = data["hazard_velocities"]
 
         engine.memory.food[:] = data["mem_food"]
         engine.memory.danger[:] = data["mem_danger"]
@@ -242,6 +258,9 @@ def load_checkpoint(path: str | Path) -> "SimulationEngine":
             engine.territory.group_grids[int(gid_str)] = np.asarray(
                 grid_raw, dtype=np.float64
             )
+        engine.group_manager.alliances = {
+            (int(pair[0]), int(pair[1])) for pair in meta.get("alliances", [])
+        }
 
     engine.world.rebuild_resource_index()
     engine.world.agent_index.rebuild(engine.agents.position, active_mask=engine.agents.alive)

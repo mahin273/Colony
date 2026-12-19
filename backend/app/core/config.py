@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
+import yaml
 from pydantic import BaseModel, Field, model_validator
 
 DEFAULT_INSTINCTS: tuple[str, ...] = ("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8")
@@ -187,3 +189,8 @@ class SimulationConfig(BaseModel):
     evolution: EvolutionConfig = Field(default_factory=EvolutionConfig)
     social: SocialConfig = Field(default_factory=SocialConfig)
     environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
+
+    @classmethod
+    def from_yaml(cls, path: str | Path) -> "SimulationConfig":
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        return cls.model_validate(raw)

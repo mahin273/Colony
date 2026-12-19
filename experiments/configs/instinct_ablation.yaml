@@ -1,0 +1,31 @@
+name: instinct_ablation
+seed: 12345
+world:
+  dimensions: 3
+  size: [1000.0, 1000.0, 300.0]
+  climb_cost: 1.5
+  basic_nodes: 40
+  heavy_nodes: 10
+  heavy_k_req: 3
+population:
+  initial: 100
+  max: 500
+decision:
+  arm: hybrid
+  beta: 1.0
+  eps: 0.05
+  instincts_enabled: [I1, I2, I3, I5, I6, I7, I8]
+evolution:
+  mode: continuous
+  enabled: true
+  mutation_rate: 0.05
+  mutation_scale: 0.1
+social:
+  group_formation: true
+  membership_cost: 0.02
+  pool_tax: 0.1
+  expulsion: true
+  membership_policy: trust_threshold
+environment:
+  scarcity_level: 0.7
+  events_enabled: true

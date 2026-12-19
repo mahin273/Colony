@@ -129,13 +129,15 @@ class SimulationEngine:
             self.pheromone.step()
         if self.config.social.territory_enabled:
             self.territory.step(set(self.group_manager.groups.keys()))
-        self.world.rebuild_resource_index()
-        self.world.agent_index.rebuild(self.agents.position, active_mask=self.agents.alive)
+        if self.tick % 20 == 0:
+            self.world.rebuild_resource_index()
+            self.world.agent_index.rebuild(self.agents.position, active_mask=self.agents.alive)
 
         alive_mask = self.agents.alive
         if np.any(alive_mask):
             self.memory.decay_food(alive_mask)
-            self.memory.decay_danger(alive_mask, self.tick)
+            if self.config.world.hazards_enabled:
+                self.memory.decay_danger(alive_mask, self.tick)
             self.ticks_since_food[alive_mask] += 1
             self.agents.last_reward[alive_mask] = 0.0
 
@@ -222,12 +224,11 @@ class SimulationEngine:
                         breakdown.chosen_actions,
                         rl_lr=self.config.decision.rl_lr,
                     )
-                for slot in breakdown.alive_slots.tolist():
-                    self.memory.record_action(
-                        slot,
-                        int(self.agents.current_action[slot]),
-                        float(self.agents.last_reward[slot]),
-                    )
+                self.memory.record_action_batch(
+                    breakdown.alive_slots,
+                    self.agents.current_action[breakdown.alive_slots],
+                    self.agents.last_reward[breakdown.alive_slots],
+                )
             else:
                 self._resolve_group_maintenance()
 
@@ -249,12 +250,19 @@ class SimulationEngine:
                     self.agents.group_id[alive_now],
                 )
             self.group_manager.update_derived_stats(
-                self.agents, self.memory, org_structure=self.config.social.org_structure
+                self.agents,
+                self.memory,
+                org_structure=self.config.social.org_structure,
+                full_stats=(self.tick % 5 == 0),
             )
-            for evt in self.group_manager.process_merges_and_alliances(
-                self.agents, self.memory, self.config.social, self.tick
-            ):
-                self._append_event(evt["event_type"], evt["metadata"])
+            if (
+                self.config.social.merge_groups_enabled
+                or self.config.social.alliances_enabled
+            ) and (self.tick % 5 == 0):
+                for evt in self.group_manager.process_merges_and_alliances(
+                    self.agents, self.memory, self.config.social, self.tick
+                ):
+                    self._append_event(evt["event_type"], evt["metadata"])
         else:
             self.last_harvested_total = 0.0
             self.last_decision_breakdown = None
@@ -262,7 +270,7 @@ class SimulationEngine:
         self.tick += 1
         current_metrics = self.metrics()
         groups_list = [
-            grp.to_dict(self.agents, self.config.social.theta_expel)
+            {"id": grp.id, "member_count": len(grp.member_slots)}
             for grp in self.group_manager.groups.values()
         ]
         alive_now_slots = np.flatnonzero(self.agents.alive)
@@ -349,12 +357,13 @@ class SimulationEngine:
             self.total_group_dissolutions += 1
             self._append_event(evt["event_type"], evt["metadata"])
 
-        self.group_manager.share_food_memory(
-            self.agents,
-            self.memory,
-            self.config.world.perception_radius,
-            self.tick,
-        )
+        if self.tick % 5 == 0:
+            self.group_manager.share_food_memory(
+                self.agents,
+                self.memory,
+                self.config.world.perception_radius,
+                self.tick,
+            )
 
     def _resting_mask(
         self, alive_mask: np.ndarray, breakdown: DecisionBreakdown
@@ -373,27 +382,46 @@ class SimulationEngine:
     ) -> None:
         max_speed = self.config.population.max_speed
         dims = self.world.dimensions
+        slots = breakdown.alive_slots
+        actions = breakdown.chosen_actions
+        self.agents.current_action[slots] = actions
+        speeds = max_speed * np.clip(breakdown.move_intensity, 0.25, 1.0)
 
-        for row, slot in enumerate(breakdown.alive_slots.tolist()):
-            action = int(breakdown.chosen_actions[row])
-            self.agents.current_action[slot] = action
-            speed = max_speed * float(np.clip(breakdown.move_intensity[row], 0.25, 1.0))
+        # 1. Stationary actions (REST, JOIN_GROUP, LEAVE_GROUP, SHARE)
+        stationary = (
+            (actions == int(ActionType.REST))
+            | (actions == int(ActionType.JOIN_GROUP))
+            | (actions == int(ActionType.LEAVE_GROUP))
+            | (actions == int(ActionType.SHARE))
+        )
+        if np.any(stationary):
+            self.agents.velocity[slots[stationary]] = 0.0
 
-            if action in (
-                int(ActionType.REST),
-                int(ActionType.JOIN_GROUP),
-                int(ActionType.LEAVE_GROUP),
-                int(ActionType.SHARE),
-            ):
-                self.agents.velocity[slot] = 0.0
-                continue
+        # 2. Vectorized SEEK_FOOD steering
+        seek_food_mask = (actions == int(ActionType.SEEK_FOOD)) & instincts.has_food_target
+        if np.any(seek_food_mask):
+            sf_slots = slots[seek_food_mask]
+            deltas = instincts.food_targets[seek_food_mask] - self.agents.position[sf_slots]
+            dists = np.linalg.norm(deltas, axis=1)
+            valid = dists > 1e-9
+            vel = np.zeros_like(deltas)
+            if np.any(valid):
+                sf_speeds = np.minimum(speeds[seek_food_mask][valid], dists[valid])
+                vel[valid] = (deltas[valid] / dists[valid, None]) * sf_speeds[:, None]
+            self.agents.velocity[sf_slots] = vel
+
+        # 3. Remaining actions (SEEK_HEAVY, FLEE, FOLLOW_TRAIL, EXPLORE)
+        handled = stationary | seek_food_mask
+        if np.all(handled):
+            return
+
+        for row in np.flatnonzero(~handled).tolist():
+            slot = int(slots[row])
+            action = int(actions[row])
+            speed = float(speeds[row])
 
             if action == int(ActionType.FLEE) and instincts.has_flee_vector[row]:
                 self.agents.velocity[slot] = instincts.flee_vectors[row] * speed
-                continue
-
-            if action == int(ActionType.SEEK_FOOD) and instincts.has_food_target[row]:
-                self._steer_toward(slot, instincts.food_targets[row], speed)
                 continue
 
             if action == int(ActionType.SEEK_HEAVY) and instincts.has_heavy_target[row]:
@@ -402,24 +430,24 @@ class SimulationEngine:
 
             if action == int(ActionType.FOLLOW_TRAIL):
                 grad = pheromone_grad[row]
-                norm = float(np.linalg.norm(grad))
-                if norm > 1e-6:
-                    self.agents.velocity[slot] = (grad / norm) * speed
+                norm = float(np.dot(grad, grad))
+                if norm > 1e-12:
+                    self.agents.velocity[slot] = (grad / np.sqrt(norm)) * speed
                     continue
 
-            if (
-                self.explore_ttl[slot] <= 0
-                or float(np.linalg.norm(self.explore_targets[slot] - self.agents.position[slot]))
-                < 15.0
-            ):
+            delta_e = self.explore_targets[slot] - self.agents.position[slot]
+            dist_e_sq = float(np.dot(delta_e, delta_e))
+            if self.explore_ttl[slot] <= 0 or dist_e_sq < 225.0:
                 target = self.rng.decisions.uniform(0.0, self.world.size)
                 if dims == 3:
-                    pref_alt = float(np.clip(self.agents.genes_behavior[slot, 7], 0.05, 0.95))
+                    pref_alt = float(self.agents.genes_behavior[slot, 7])
+                    pref_alt = 0.05 if pref_alt < 0.05 else (0.95 if pref_alt > 0.95 else pref_alt)
                     z_sample = self.rng.decisions.normal(
                         pref_alt * self.world.size[2],
                         self.world.size[2] * 0.2,
                     )
-                    target[2] = float(np.clip(z_sample, 0.0, self.world.size[2]))
+                    z_max = float(self.world.size[2])
+                    target[2] = 0.0 if z_sample < 0.0 else (z_max if z_sample > z_max else z_sample)
                 self.explore_targets[slot] = target
                 self.explore_ttl[slot] = 35
             else:
@@ -429,8 +457,9 @@ class SimulationEngine:
 
     def _steer_toward(self, slot: int, target: np.ndarray, speed: float) -> None:
         delta = target - self.agents.position[slot]
-        dist = float(np.linalg.norm(delta))
-        if dist > 1e-9:
+        dist_sq = float(np.dot(delta, delta))
+        if dist_sq > 1e-18:
+            dist = float(np.sqrt(dist_sq))
             self.agents.velocity[slot] = (delta / dist) * min(speed, dist)
         else:
             self.agents.velocity[slot] = 0.0
