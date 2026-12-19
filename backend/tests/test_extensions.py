@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from app.agents.actions import ActionType
@@ -14,6 +16,7 @@ from app.core.config import (
 from app.experiments.runner import run_experiment
 from app.experiments.scenarios import get_experiment_spec
 from app.simulation.engine import SimulationEngine
+from app.storage.checkpoints import load_checkpoint, save_checkpoint
 
 
 def test_hazards_damage_danger_memory_and_flee_instinct() -> None:
@@ -143,3 +146,76 @@ def test_hybrid_rl_recurrent_and_experiment_h_runner() -> None:
     res = run_experiment(mini, seeds_per_config=2, ticks=15, workers=1, base_seed=300)
     assert "org_leaderless" in res["conditions"]
     assert "org_centralized" in res["conditions"]
+
+
+def test_simulation_config_from_yaml_loads_experiment_configs() -> None:
+    configs_dir = Path(__file__).resolve().parents[2] / "experiments" / "configs"
+    instinct_cfg = SimulationConfig.from_yaml(configs_dir / "instinct_ablation.yaml")
+    assert instinct_cfg.name == "instinct_ablation"
+    assert instinct_cfg.world.dimensions == 3
+    assert instinct_cfg.world.size == (1000.0, 1000.0, 300.0)
+    assert instinct_cfg.decision.arm == "hybrid"
+
+    dim_cfg = SimulationConfig.from_yaml(configs_dir / "dimensionality.yaml")
+    assert dim_cfg.name == "dimensionality_2d_matched"
+    assert dim_cfg.world.dimensions == 2
+    assert dim_cfg.world.size == (1000.0, 1000.0)
+    assert dim_cfg.world.perception_radius == 76.9
+    assert dim_cfg.population.initial == 80
+
+
+def test_checkpoint_preserves_extensions_state_deterministically(tmp_path: Path) -> None:
+    cfg = SimulationConfig(
+        seed=77,
+        world=WorldConfig(
+            size=(200.0, 200.0, 80.0),
+            hazards_enabled=True,
+            hazard_count=3,
+        ),
+        population=PopulationConfig(initial=12, max=12),
+        decision=DecisionConfig(
+            arm="hybrid",
+            hybrid_rl_enabled=True,
+            recurrent_memory_enabled=True,
+        ),
+        social=SocialConfig(
+            communication_enabled=True,
+            alliances_enabled=True,
+        ),
+        evolution=EvolutionConfig(enabled=False),
+    )
+    engine = SimulationEngine(cfg)
+    # Create two groups via join requests and record an alliance pair to verify persistence
+    engine.agents.position[:2] = np.array([40.0, 40.0, 20.0])
+    engine.agents.position[2:4] = np.array([160.0, 160.0, 20.0])
+    engine.group_manager.process_join_requests(
+        [0], engine.agents, engine.memory, engine.config.social, tick=0, rng_tiebreak=engine.rng.tiebreak
+    )
+    engine.group_manager.process_join_requests(
+        [2], engine.agents, engine.memory, engine.config.social, tick=0, rng_tiebreak=engine.rng.tiebreak
+    )
+    gids = sorted(engine.group_manager.groups.keys())
+    assert len(gids) == 2
+    engine.group_manager.alliances.add((gids[0], gids[1]))
+    for _ in range(10):
+        engine.step()
+
+    ckpt_path = tmp_path / "ext_ckpt.npz"
+    save_checkpoint(engine, ckpt_path)
+    restored = load_checkpoint(ckpt_path)
+
+    assert np.allclose(restored.hazards.positions, engine.hazards.positions)
+    assert np.allclose(restored.hazards.velocities, engine.hazards.velocities)
+    assert np.allclose(restored.agents.comm_signals, engine.agents.comm_signals)
+    assert np.allclose(restored.agents.comm_gate, engine.agents.comm_gate)
+    assert np.allclose(restored.agents.recurrent_state, engine.agents.recurrent_state)
+    assert restored.group_manager.alliances == engine.group_manager.alliances
+
+    for _ in range(5):
+        engine.step()
+        restored.step()
+
+    assert np.allclose(restored.agents.position[:12], engine.agents.position[:12])
+    assert np.allclose(restored.agents.energy[:12], engine.agents.energy[:12])
+    assert np.allclose(restored.hazards.positions, engine.hazards.positions)
+
